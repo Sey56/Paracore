@@ -722,6 +722,111 @@ namespace CoreScript.Engine.Globals
         }
 
         /// <summary>
+        /// Refuse a ZERO result whose VALUE does not exist anywhere in the document, when the
+        /// parameter holds an element reference (Level, Base/Top Constraint, Material, View, Phase).
+        ///
+        /// ⚠⚠ WHY THIS EXISTS (operator report, 2026-11-23). `WhereParam("Level", "Level 1")` on a
+        /// document with nine differently-named Levels returned a bare `0` — indistinguishable from
+        /// "Level 1 exists but no wall is on it". Measured on the live document the same day:
+        /// `WhereParam("Level", "Ground Level")` ALSO returned `0`, and "Ground Level" IS a real
+        /// Level. The name guard above cannot help: "Level" resolves fine through the alias chain.
+        /// A wrong VALUE must not look like an empty result, for the same reason a wrong NAME must
+        /// not — the name guard's own comment states the rule.
+        ///
+        /// ⚠ THE CHECK IS AGAINST THE DOCUMENT CATALOG, NOT THE FILTERED SET. Testing whether any
+        /// wall matched would call the "Ground Level" case a defect too. Only the document's Levels
+        /// (or Materials/Views/Phases) can say whether the value is a possible value at all.
+        ///
+        /// ⚠ SCOPE IS DELIBERATELY NARROW: this runs only for the exact string equality overload,
+        /// only after a zero result, and only when the name is the "Level" alias or an ElementId
+        /// parameter whose category `_referenceCategoriesFor` recognises. Free text ("Comments",
+        /// "Mark", even "Level Description") keeps its zero, and contains/starts/!= keep theirs —
+        /// a partial value is not an element name. The "no reference" spellings are exempt, so
+        /// filtering for unconstrained elements is still possible.
+        /// </summary>
+        internal static void _requireKnownReferenceValue(IReadOnlyList<Element> elements,
+                                                          string name, string value, string caller)
+        {
+            if (elements == null || elements.Count == 0) return;
+            if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(value)) return;
+
+            var s = value.Trim();
+            if (s.Length == 0 || s == "-1" || s.Equals("<None>", StringComparison.OrdinalIgnoreCase)
+                || s.Equals("Unconnected", StringComparison.OrdinalIgnoreCase)
+                || s.Equals("None", StringComparison.OrdinalIgnoreCase)) return;
+
+            Document doc;
+            try { doc = elements[0].Document; }
+            catch { return; }
+            if (doc == null) return;
+
+            // ⚠ PROVE IT IS A REFERENCE, NOT JUST A NAME CONTAINING "Level". The write path
+            // gates on StorageType == ElementId before it calls _referenceCategoriesFor — do the
+            // same here, or a text parameter named "Level Description" would be misjudged.
+            // The "Level" ALIAS is the one exception: no element declares a parameter literally
+            // called "Level"; GetStr resolves it via Reference Level / Base Level / Base
+            // Constraint / LevelId, and every such source is an ElementId reference.
+            bool isReference;
+            try
+            {
+                isReference = name.Equals("Level", StringComparison.OrdinalIgnoreCase);
+                for (int i = 0; i < elements.Count && !isReference; i++)
+                {
+                    var p = elements[i].ResolveParam(name);
+                    if (p != null && p.StorageType == StorageType.ElementId) isReference = true;
+                }
+            }
+            catch { return; }
+            if (!isReference) return;                            // free text: zero is a valid answer
+
+            // The write path already owns the one authority for "which elements can this
+            // parameter hold?" — reuse it rather than growing a second name→category map.
+            HashSet<ElementId> allowed;
+            try { allowed = _referenceCategoriesFor(doc, name); }
+            catch { return; }
+            if (allowed == null || allowed.Count == 0) return;   // no domain evidence, no judgment
+
+            // Best effort only: if the catalog cannot be read, keep the old zero rather than
+            // replacing a working filter with a new failure mode.
+            List<string> candidates;
+            try
+            {
+                candidates = new FilteredElementCollector(doc)
+                    .WhereElementIsNotElementType()
+                    .Where(e => e.Category != null && allowed.Contains(e.Category.Id))
+                    .Select(e => e.Name)
+                    .Where(n => !string.IsNullOrEmpty(n))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+            }
+            catch { return; }
+
+            // No domain evidence — cannot judge, so do not invent an error.
+            if (candidates.Count == 0) return;
+            if (candidates.Any(c => c.Equals(s, StringComparison.OrdinalIgnoreCase))) return;
+
+            string best = null;
+            int bestDistance = int.MaxValue;
+            foreach (var c in candidates)
+            {
+                int d = _editDistance(s, c);
+                if (d < bestDistance) { bestDistance = d; best = c; }
+            }
+            int limit = Math.Max(2, s.Length / 3);
+            string hint = best != null && bestDistance <= limit ? $" Did you mean \"{best}\"?" : "";
+            string available = string.Join(", ", candidates.Take(8).Select(c => $"\"{c}\""));
+            if (candidates.Count > 8) available += $", … (+{candidates.Count - 8} more)";
+
+            throw new InvalidOperationException(
+                $"{caller}: no value \"{value}\" exists for parameter \"{name}\" anywhere in "
+                + $"this document ({candidates.Count} possible value(s)).{hint} "
+                + $"Available: {available}. List the real names with GetElements(\"<category>\")"
+                + ".Table() — \"Levels\" for a level constraint, \"Materials\" for a material, etc. "
+                + "A value that does not exist is not the same as zero matches.");
+        }
+
+        /// <summary>
         /// Every parameter name this element or its TYPE declares, deduplicated. The type is
         /// included because GetStr/GetNum fall back to it — so its names are the real
         /// candidates, not just the instance's.

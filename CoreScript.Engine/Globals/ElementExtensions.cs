@@ -208,6 +208,10 @@ namespace CoreScript.Engine.Globals
             var src = elements as List<T> ?? elements.ToList();
             ElementExtensions._requireDeclaredParameter(src, name, "WhereParam");
             var list = src.Where(e => e.GetStr(name).Equals(value, StringComparison.OrdinalIgnoreCase)).ToList();
+            // A wrong VALUE on a reference parameter must not look like an empty result — see
+            // _requireKnownReferenceValue. Free-text names are left alone by the helper.
+            if (list.Count == 0)
+                ElementExtensions._requireKnownReferenceValue(src, name, value, "WhereParam");
             ExecutionGlobals.TrackPipeline(list.Count);
             return list;
         }
