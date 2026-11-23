@@ -731,7 +731,8 @@ namespace CoreScript.Engine.Globals
         /// `WhereParam("Level", "Ground Level")` ALSO returned `0`, and "Ground Level" IS a real
         /// Level. The name guard above cannot help: "Level" resolves fine through the alias chain.
         /// A wrong VALUE must not look like an empty result, for the same reason a wrong NAME must
-        /// not — the name guard's own comment states the rule.
+        /// not — the name guard's own comment states the rule. The message is deliberately ONE
+        /// line: name the bad value, point at the project, and stop (operator ruling, 19:49).
         ///
         /// ⚠ THE CHECK IS AGAINST THE DOCUMENT CATALOG, NOT THE FILTERED SET. Testing whether any
         /// wall matched would call the "Ground Level" case a defect too. Only the document's Levels
@@ -806,24 +807,13 @@ namespace CoreScript.Engine.Globals
             if (candidates.Count == 0) return;
             if (candidates.Any(c => c.Equals(s, StringComparison.OrdinalIgnoreCase))) return;
 
-            string best = null;
-            int bestDistance = int.MaxValue;
-            foreach (var c in candidates)
-            {
-                int d = _editDistance(s, c);
-                if (d < bestDistance) { bestDistance = d; best = c; }
-            }
-            int limit = Math.Max(2, s.Length / 3);
-            string hint = best != null && bestDistance <= limit ? $" Did you mean \"{best}\"?" : "";
-            string available = string.Join(", ", candidates.Take(8).Select(c => $"\"{c}\""));
-            if (candidates.Count > 8) available += $", … (+{candidates.Count - 8} more)";
-
+            // ⚠ ONE LINE, by operator ruling 2026-11-23. The first version listed up to eight
+            // names, a did-you-mean and two sentences of explanation; the operator called that
+            // "too much noisy". The point is only that the value is unknown HERE — the real names
+            // live in their project, so tell them to look there and stop.
             throw new InvalidOperationException(
-                $"{caller}: no value \"{value}\" exists for parameter \"{name}\" anywhere in "
-                + $"this document ({candidates.Count} possible value(s)).{hint} "
-                + $"Available: {available}. List the real names with GetElements(\"<category>\")"
-                + ".Table() — \"Levels\" for a level constraint, \"Materials\" for a material, etc. "
-                + "A value that does not exist is not the same as zero matches.");
+                $"{caller}: no value \"{value}\" exists for parameter \"{name}\" in this project — "
+                + "check the real values in your model.");
         }
 
         /// <summary>
