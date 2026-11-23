@@ -245,8 +245,50 @@ namespace CoreScript.Engine.Globals
         }
 
         /// <summary>
-        /// Adapts a Revit element collection to the compact table shape
-        /// (Id | Family | Type | Category), choosing the type-vs-instance parameter names.
+        /// Reads the first column name this element actually declares. Some categories have no
+        /// Family/Type parameter; asking GetStr for one RAISES by design, so a default table
+        /// checks before asking and omits an undeclared column.
+        /// </summary>
+        private static string TableColumn(Element e, params string[] names)
+        {
+            foreach (var name in names)
+            {
+                if (e.HasParam(name))
+                {
+                    try { return e.GetStr(name); }
+                    catch { return ""; }
+                }
+            }
+            return "";
+        }
+
+        private static string TableArea(Element e)
+        {
+            if (!e.HasParam("Area")) return "";
+            try
+            {
+                // The raw value is in Revit's internal square feet. Convert to the PROJECT's
+                // area unit, not a hard-coded m2 — a metric project shows m2, an imperial one ft2.
+                double raw = e.GetNum("Area");
+                var projectUnit = e.Document.GetUnits()
+                    .GetFormatOptions(SpecTypeId.Area).GetUnitTypeId();
+                string token = UnitExtensions._unitToken(projectUnit);
+                if (string.IsNullOrEmpty(token)) return e.GetVal("Area");
+                return raw.FormatUnit(token, 2);
+            }
+            catch
+            {
+                try { return e.GetVal("Area"); }
+                catch { return ""; }
+            }
+        }
+
+        /// <summary>
+        /// Adapts a Revit element collection to a compact, honest table. The usual shape is
+        /// Id | Family | Type | Category. When the collection does not declare Family or Type
+        /// it falls back to Id | Name | Category and adds Area when declared. The choice is
+        /// driven by declared parameters, not by category names, and no missing parameter is
+        /// ever asked of GetStr — that is what made a default table raise on element sets.
         /// Returns <c>null</c> for an empty collection.
         /// <para>THE single implementation for both table entry points — the static
         /// <c>ScriptApi.Table(IEnumerable&lt;Element&gt;)</c> overload and the <c>.Table()</c>
@@ -262,23 +304,30 @@ namespace CoreScript.Engine.Globals
 
             // Types / Symbols: FamilySymbol, WallType, FloorType, etc.
             // Instances:       FamilyInstance, Wall, Floor, etc.
-            if (list[0] is ElementType)
-            {
-                return list.Select(e => (object)new
-                {
-                    Id = e.Id.Value,
-                    Family = e.GetStr("Family Name"),
-                    Type = e.GetStr("Type Name"),
-                    Category = e.Category?.Name ?? ""
-                });
-            }
+            var first = list[0];
+            string? familyName = (first is ElementType
+                    ? new[] { "Family Name", "Family" }
+                    : new[] { "Family", "Family Name" })
+                .FirstOrDefault(first.HasParam);
+            string? typeName = (first is ElementType
+                    ? new[] { "Type Name", "Type" }
+                    : new[] { "Type", "Type Name" })
+                .FirstOrDefault(first.HasParam);
 
-            return list.Select(e => (object)new
+            bool hasFamily = familyName != null;
+            bool hasType = typeName != null;
+            bool useFallback = !hasFamily || !hasType;
+            bool hasArea = useFallback && first.HasParam("Area");
+
+            return list.Select(e =>
             {
-                Id = e.Id.Value,
-                Family = e.GetStr("Family"),
-                Type = e.GetStr("Type"),
-                Category = e.Category?.Name ?? ""
+                var row = new Dictionary<string, object> { ["Id"] = e.Id.Value };
+                if (useFallback) row["Name"] = TableColumn(e, "Name");
+                if (hasFamily) row["Family"] = TableColumn(e, familyName!);
+                if (hasType) row["Type"] = TableColumn(e, typeName!);
+                if (hasArea) row["Area"] = TableArea(e);
+                row["Category"] = e.Category?.Name ?? "";
+                return (object)row;
             });
         }
     }
