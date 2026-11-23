@@ -453,6 +453,12 @@ namespace CoreScript.Engine.Core
 
                 EventHandler<DocumentChangedEventArgs>? dryRunHandler = null;
                 TransactionGroup? dryRunGroup = null;
+                // ⚠⚠ Dry-run rollback ALSO raises DocumentChanged with the same transaction
+                // names. Counting those events made ONE Transact read as ×2 and THREE as ×6,
+                // and the granularity warning then told the author to wrap a loop that was
+                // already wrapped. Collect only the SCRIPT's events; flip this off before
+                // RollBack() so rollback is never mistaken for new work.
+                bool collectDryRunEvents = true;
 
                 ExecutionResult result;
                 try
@@ -464,6 +470,7 @@ namespace CoreScript.Engine.Core
                         // are actually running in.
                         dryRunHandler = (_, args) =>
                         {
+                            if (!collectDryRunEvents) return;   // rollback is not new work
                             dryEventsSeen++;
 
                             // ⚠⚠ DO NOT "SIMPLIFY" THIS BACK TO ReferenceEquals — that
@@ -549,6 +556,10 @@ namespace CoreScript.Engine.Core
                                     // Measured on Revit 2025, 2026-10-06: a group holding a
                                     // committed inner transaction returns RolledBack, and the
                                     // content is genuinely restored (verified by re-reading it).
+                                    // Stop counting BEFORE the rollback: its DocumentChanged
+                                    // events replay the same names and used to double every
+                                    // transaction count (1 -> ×2, 3 -> ×6).
+                                    collectDryRunEvents = false;
                                     dryRunRollbackStatus = dryRunGroup.RollBack();
                                     dryRunRolledBack = dryRunRollbackStatus == TransactionStatus.RolledBack;
                                     if (!dryRunRolledBack)
