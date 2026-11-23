@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import Portal from '@/components/common/Portal';
-import { filterVisibleParameters, validateParameters } from '@/utils/parameterVisibility';
+import { filterVisibleParameters, validateParameters, getActionableParameters } from '@/utils/parameterVisibility';
+import { useParameterStates } from '@/features/automation/hooks/useParameterStates';
 import { FontAwesomeIcon } from "@/components/ui/Icon";
 import {
   faCheckCircle,
@@ -207,7 +208,9 @@ export const ParametersTab: React.FC<ParametersTabProps> = ({ script, onViewCode
   const showPresetControls = (activeMainView === 'gallery' || activeMainView === 'repl')
     && (editedParameters.length > 0 || (script.parameters && script.parameters.length > 0));
 
-  const validationErrors = validateParameters(filterVisibleParameters(editedParameters));
+  const parameterStates = useParameterStates(editedParameters);
+  // A gated or hidden parameter must not block Run with a "Required" error.
+  const validationErrors = validateParameters(getActionableParameters(filterVisibleParameters(editedParameters), parameterStates));
   const isParamsValid = validationErrors.length === 0;
 
   // Parameter form stays fully editable offline; only Run needs Revit.
@@ -348,6 +351,7 @@ export const ParametersTab: React.FC<ParametersTabProps> = ({ script, onViewCode
           <ScriptParametersForm
             script={script}
             parameters={editedParameters}
+            states={parameterStates}
             onChange={handleParameterChange}
             onComputeOptions={(paramName: string) => computeParameterOptions(script, paramName)}
             onPickObject={handlePickObject}

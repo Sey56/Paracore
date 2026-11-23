@@ -2,13 +2,14 @@ import React, { useMemo, useRef, useCallback } from 'react';
 import type { Script, ScriptParameter } from '@/types/scriptModel';
 import { ParameterInput } from "./ParameterInput";
 import { ParameterGroupSection } from "./ParameterGroupSection";
-import { filterVisibleParameters, isParameterEnabled } from '@/utils/parameterVisibility';
+import { filterVisibleParameters, type ParameterState } from '@/utils/parameterVisibility';
 import { FontAwesomeIcon } from "@/components/ui/Icon";
 import { faExpandAlt, faCompressAlt } from "@/components/ui/iconAliases";
 
 interface ScriptParametersFormProps {
     script: Script | null; // Nullable for Generation View where we might not have a full script entity
     parameters: ScriptParameter[]; // The current state of values
+    states: Map<string, ParameterState>; // One resolved state per parameter, from the tab
     onChange: (index: number, value: string | boolean | number) => void;
     onComputeOptions: (paramName: string) => void;
     onPickObject: (selectionType: string, index: number) => void | Promise<unknown>;
@@ -22,6 +23,7 @@ const expandedGroupsCache: Record<string, Record<string, boolean>> = {};
 export const ScriptParametersForm: React.FC<ScriptParametersFormProps> = ({
     script,
     parameters,
+    states,
     onChange,
     onComputeOptions,
     onPickObject,
@@ -114,7 +116,7 @@ export const ScriptParametersForm: React.FC<ScriptParametersFormProps> = ({
             {ungroupedParams.map((param) => {
                 // Find original index in the main array to pass back to onChange
                 const originalIndex = parameters.findIndex(p => p.name === param.name);
-                const isEnabled = isParameterEnabled(param, parameters);
+                const state = states.get(param.name);
                 return (
                     <ParameterInput
                         key={`${param.name}-${originalIndex}`}
@@ -129,7 +131,8 @@ export const ScriptParametersForm: React.FC<ScriptParametersFormProps> = ({
                             return onPickObject(type, originalIndex);
                         }}
                         isComputing={isComputingOptions[param.name]}
-                        disabled={!isActionable || !isEnabled}
+                        disabled={!isActionable || !state?.enabled}
+                        disabledReason={state?.disabledReason}
                     />
                 );
             })}
@@ -141,6 +144,7 @@ export const ScriptParametersForm: React.FC<ScriptParametersFormProps> = ({
                     groupName={group.name}
                     parameters={group.params}
                     allParameters={parameters}
+                    states={states}
                     handleParameterChange={onChange}
                     script={script || {} as Script} // Fallback if script is null, mostly for ID checks inside group if any
                     computeParameterOptions={(s, pName) => onComputeOptions(pName)} // Adapter

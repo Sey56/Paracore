@@ -32,6 +32,8 @@ interface ParameterInputProps {
   onPickObject?: (selectionType: string, index: number) => void | Promise<unknown>;
   isComputing?: boolean;
   disabled?: boolean;
+  /** Why the owning parameter is disabled, e.g. `Turn on "UseScope" to enable`. */
+  disabledReason?: string;
 }
 
 interface MultiSelectInputProps {
@@ -41,6 +43,18 @@ interface MultiSelectInputProps {
   onCompute?: (paramName: string) => void;
   isComputing?: boolean;
   disabled?: boolean;
+  disabledReason?: string;
+}
+
+interface ComputeActionButtonProps {
+  param: ScriptParameter;
+  onCompute?: (paramName: string) => void;
+  isComputing?: boolean;
+  disabled?: boolean;
+  disabledReason?: string;
+  isContextMismatch: boolean;
+  /** The multi-select variant is a slim icon inside its search bar. */
+  compact?: boolean;
 }
 
 interface RevitPickButtonProps {
@@ -123,6 +137,108 @@ const RevitPickButton: React.FC<RevitPickButtonProps> = ({
     )}
   </div>
 );
+
+/**
+ * The "Compute" action button — ONE component for both the standard row and the
+ * multi-select search bar. It used to be copied into each, so a fix to one silently
+ * missed the other.
+ *
+ * ⚠ A plain `disabled` attribute with the normal blue/white classes leaves the button
+ * looking EXACTLY like an enabled one — no browser greying-out once colours are explicit.
+ * So a gated button gets its own muted palette + warning icon, not just the attribute.
+ *
+ * ⚠ A disabled `<button>` fires no hover events, so the hint must live on the WRAPPER.
+ * Hovering the wrapper still works when the button itself is inert. Without it the user
+ * clicks a button that looks live, nothing happens, and there is no clue that a toggle
+ * elsewhere is the cause.
+ */
+const ComputeActionButton: React.FC<ComputeActionButtonProps> = ({
+  param,
+  onCompute,
+  isComputing,
+  disabled,
+  disabledReason,
+  isContextMismatch,
+  compact
+}) => {
+  if (!param.requiresCompute || !onCompute) return null;
+
+  const hasResults = !!(param.options && param.options.length > 0);
+  const gatedByToggle = !!disabled && !!disabledReason && !isComputing;
+  const showDisabledHint = gatedByToggle;
+
+  const sizeClasses = compact
+    ? 'p-2 rounded-xl text-xs'
+    : 'flex-shrink-0 w-10 h-10 flex items-center justify-center rounded-xl border';
+  // A toggle-gated button must NOT keep the enabled blue or the "results ready" white:
+  // that is precisely the false affordance the operator reported.
+  const stateClasses = gatedByToggle
+    ? 'bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-400'
+    : compact
+      ? (hasResults
+          ? 'bg-white dark:bg-slate-800 text-slate-500 hover:text-blue-600 border border-slate-200 dark:border-slate-700'
+          : 'bg-blue-600 text-white shadow-lg shadow-blue-500/20')
+      : (hasResults
+          ? 'bg-white dark:bg-slate-800/60 border-slate-200 dark:border-slate-700/50 text-slate-400 hover:text-blue-500'
+          : 'bg-blue-600 border-blue-500 text-white shadow-lg shadow-blue-500/20');
+
+  return (
+    <div
+      data-compute-state={gatedByToggle ? 'gated' : disabled ? 'disabled' : 'enabled'}
+      data-compute-hint={disabledReason || undefined}
+      className={`relative group/compute ${compact ? 'ml-3' : ''}`}
+    >
+      <button
+        type="button"
+        onClick={() => onCompute?.(param.name)}
+        disabled={disabled || isComputing}
+        aria-label={gatedByToggle ? `Compute disabled: ${disabledReason}` : `Compute options for ${param.name}`}
+        aria-describedby={showDisabledHint ? `compute-hint-${param.name}` : undefined}
+        className={`${sizeClasses} ${stateClasses} transition-all active:scale-90 disabled:cursor-not-allowed disabled:opacity-60
+          ${isComputing ? 'animate-pulse' : ''}
+          ${isComputing && !compact ? 'bg-blue-50 dark:bg-blue-900/20' : ''}`}
+      >
+        <FontAwesomeIcon
+          icon={isComputing ? faSpinner : (gatedByToggle || isContextMismatch ? faExclamationTriangle : faSync)}
+          className={`${isComputing ? 'animate-spin' : ''} ${(gatedByToggle || isContextMismatch) ? 'text-amber-500' : ''}`}
+        />
+      </button>
+
+      {showDisabledHint ? (
+        <div
+          id={`compute-hint-${param.name}`}
+          role="tooltip"
+          className="absolute z-[100] right-0 bottom-full mb-2 p-3 rounded-xl shadow-lg bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-500/30 text-slate-700 dark:text-white text-caption font-medium leading-relaxed w-56 opacity-0 invisible group-hover/compute:opacity-100 group-hover/compute:visible transition-all duration-300 transform translate-y-1 group-hover/compute:translate-y-0 pointer-events-none"
+        >
+          <div className="flex items-center gap-2 text-amber-500 mb-1 pb-1 border-b border-amber-100 dark:border-amber-500/20 tracking-wide">
+            <FontAwesomeIcon icon={faExclamationTriangle} className="text-caption" /> Compute Unavailable
+          </div>
+          <div className="text-slate-700 dark:text-white text-xs font-medium leading-normal">
+            {disabledReason}.
+          </div>
+        </div>
+      ) : hasResults && !isComputing ? (
+        /* COMPUTE TOOLTIP: show source/result count whenever options exist */
+        <div className={`absolute z-50 right-0 bottom-full mb-2 p-3 rounded-xl shadow-lg bg-white dark:bg-slate-900 text-slate-700 dark:text-white text-caption font-medium leading-relaxed w-48 opacity-0 invisible group-hover/compute:opacity-100 group-hover/compute:visible transition-all duration-300 transform ${compact ? 'translate-y-1' : 'translate-y-2'} group-hover/compute:translate-y-0 pointer-events-none`}>
+          <div className="flex items-center gap-2 text-blue-400 mb-1 pb-1  tracking-wide">
+            <FontAwesomeIcon icon={faCheck} className="text-caption" /> Computed Results
+          </div>
+          <span className="text-slate-700 dark:text-white text-xs">{param.options!.length} options discovered.</span>
+          {param.computedInDocument && (
+            <div className="mt-1 text-slate-500 dark:text-slate-400 text-caption ">
+              Source: {param.computedInDocument}
+            </div>
+          )}
+          {isContextMismatch && (
+            <div className="mt-2 text-amber-400 font-semibold pt-1 ">
+              ⚠ Document Mismatch!
+            </div>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+};
 
 interface RevitSelectionValueProps {
   value: unknown;
@@ -373,7 +489,7 @@ const SingleSelectInput: React.FC<MultiSelectInputProps> = ({ param, index, onCh
   );
 };
 
-const MultiSelectInput: React.FC<MultiSelectInputProps> = ({ param, index, onChange, onCompute, isComputing, disabled }) => {
+const MultiSelectInput: React.FC<MultiSelectInputProps> = ({ param, index, onChange, onCompute, isComputing, disabled, disabledReason }) => {
   const { revitStatus } = useRevitStatus();
   const [searchTerm, setSearchTerm] = useState("");
 
@@ -442,43 +558,15 @@ const MultiSelectInput: React.FC<MultiSelectInputProps> = ({ param, index, onCha
           />
         </div>
 
-        {param.requiresCompute && onCompute && (
-          <div className="relative group/compute ml-3">
-            <button
-              onClick={() => onCompute(param.name)}
-              disabled={disabled || isComputing}
-              className={`p-2 rounded-xl text-xs transition-all  ${isComputing ? 'animate-pulse' : 'active:scale-90'}
-                 ${param.options && param.options.length > 0
-                  ? "bg-white dark:bg-slate-800 text-slate-500 hover:text-blue-600 border border-slate-200 dark:border-slate-700"
-                  : "bg-blue-600 text-white shadow-lg shadow-blue-500/20"}`}
-            >
-              <FontAwesomeIcon
-                icon={isComputing ? faSpinner : (isContextMismatch ? faExclamationTriangle : faSync)}
-                className={`${isComputing ? 'animate-spin' : ''} ${isContextMismatch ? 'text-amber-500' : ''}`}
-              />
-            </button>
-
-            {/* COMPUTE TOOLTIP: Always show info when options exist */}
-            {param.options && param.options.length > 0 && !isComputing && (
-              <div className="absolute z-50 right-0 bottom-full mb-2 p-3 rounded-xl shadow-lg bg-white dark:bg-slate-900 text-slate-700 dark:text-white text-caption font-medium leading-relaxed w-48 opacity-0 invisible group-hover/compute:opacity-100 group-hover/compute:visible transition-all duration-300 transform translate-y-1 group-hover/compute:translate-y-0 pointer-events-none">
-                <div className="flex items-center gap-2 text-blue-400 mb-1 pb-1  tracking-wide">
-                  <FontAwesomeIcon icon={faCheck} className="text-caption" /> Computed Results
-                </div>
-                <span className="text-slate-700 dark:text-white text-xs">{param.options.length} options discovered.</span>
-                {param.computedInDocument && (
-                  <div className="mt-1 text-slate-500 dark:text-slate-400 text-caption ">
-                    Source: {param.computedInDocument}
-                  </div>
-                )}
-                {isContextMismatch && (
-                  <div className="mt-2 text-amber-400 font-semibold pt-1 ">
-                    ⚠ Document Mismatch!
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+        <ComputeActionButton
+          param={param}
+          onCompute={onCompute}
+          isComputing={isComputing}
+          disabled={disabled}
+          disabledReason={disabledReason}
+          isContextMismatch={!!isContextMismatch}
+          compact
+        />
       </div>
 
       <div className="bg-transparent p-1">
@@ -511,7 +599,7 @@ const MultiSelectInput: React.FC<MultiSelectInputProps> = ({ param, index, onCha
   );
 };
 
-export const ParameterInput: React.FC<ParameterInputProps> = ({ param, index, onChange, onCompute, onPickObject, isComputing, disabled }) => {
+export const ParameterInput: React.FC<ParameterInputProps> = ({ param, index, onChange, onCompute, onPickObject, isComputing, disabled, disabledReason }) => {
   const { revitStatus } = useRevitStatus();
   const [localValue, setLocalValue] = useState<string>(
     param.value !== null && param.value !== undefined ? String(param.value) : ""
@@ -753,45 +841,25 @@ export const ParameterInput: React.FC<ParameterInputProps> = ({ param, index, on
         <div className="flex-grow min-w-0">
           {renderInput()}
         </div>
-        {param.requiresCompute && onCompute && !param.multiSelect && (
-          <div className="relative group/compute">
-            <button
-              onClick={() => onCompute(param.name)}
-              disabled={disabled || isComputing}
-              className={`flex-shrink-0 w-10 h-10 flex items-center justify-center rounded-xl border transition-all active:scale-90
-                ${isComputing ? 'animate-pulse bg-blue-50 dark:bg-blue-900/20' : ''}
-                ${param.options && param.options.length > 0
-                  ? "bg-white dark:bg-slate-800/60 border-slate-200 dark:border-slate-700/50 text-slate-400 hover:text-blue-500"
-                  : "bg-blue-600 border-blue-500 text-white shadow-lg shadow-blue-500/20"}`}
-            >
-              <FontAwesomeIcon
-                icon={isComputing ? faSpinner : (isContextMismatch ? faExclamationTriangle : faSync)}
-                className={`${isComputing ? 'animate-spin' : ''} ${isContextMismatch ? 'text-amber-500' : ''}`}
-              />
-            </button>
-
-            {/* COMPUTE TOOLTIP: High-fidelity feedback for standard inputs */}
-            {param.options && param.options.length > 0 && !isComputing && (
-              <div className="absolute z-50 right-0 bottom-full mb-2 p-3 rounded-xl shadow-lg bg-white dark:bg-slate-900 text-slate-700 dark:text-white text-caption font-medium leading-relaxed w-48 opacity-0 invisible group-hover/compute:opacity-100 group-hover/compute:visible transition-all duration-300 transform translate-y-1 group-hover/compute:translate-y-0 pointer-events-none">
-                <div className="flex items-center gap-2 text-blue-400 mb-1 pb-1  tracking-wide">
-                  <FontAwesomeIcon icon={faCheck} className="text-caption" /> Computed Results
-                </div>
-                <span className="text-slate-700 dark:text-white text-xs">{param.options.length} options discovered.</span>
-                {param.computedInDocument && (
-                  <div className="mt-1 text-slate-500 dark:text-slate-400 text-caption ">
-                    Source: {param.computedInDocument}
-                  </div>
-                )}
-                {isContextMismatch && (
-                  <div className="mt-2 text-amber-400 font-semibold pt-1 ">
-                    ⚠ Document Mismatch!
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+        {!param.multiSelect && (
+          <ComputeActionButton
+            param={param}
+            onCompute={onCompute}
+            isComputing={isComputing}
+            disabled={disabled}
+            disabledReason={disabledReason}
+            isContextMismatch={!!isContextMismatch}
+          />
         )}
       </div>
+      {/* Persistent, not hover-gated: the user should see WHY the action is inert
+          even if they never think to hover the button. */}
+      {disabled && disabledReason && !isComputing && (param.requiresCompute || param.selectionType) && (
+        <div className="flex items-center gap-2 mt-1 px-1 text-caption font-medium text-amber-600 dark:text-amber-400">
+          <FontAwesomeIcon icon={faExclamationTriangle} className="text-caption" />
+          {disabledReason}.
+        </div>
+      )}
     </div>
   );
 };

@@ -73,18 +73,81 @@ export const filterVisibleParameters = (params: ScriptParameter[]): ScriptParame
     });
 };
 
-/**
- * Determines if a parameter should be enabled based on its condition
- */
-export const isParameterEnabled = (param: ScriptParameter, allParams: ScriptParameter[]): boolean => {
-    if (param.enabledWhenParam && param.enabledWhenValue !== undefined && param.enabledWhenValue !== "") {
-        const targetParam = allParams.find(tp => tp.name === param.enabledWhenParam);
-        if (targetParam) {
-            return String(targetParam.value) === String(param.enabledWhenValue);
-        }
-    }
-    return true;
+/** Everything the UI needs to know about one parameter at the current values. */
+export interface ParameterState {
+    visible: boolean;
+    enabled: boolean;
+    /** The parameter that gates this one, if any. */
+    controlledBy?: string;
+    /** Plain-language reason it is inert, e.g. `Turn on "Narrow the audit to specific rooms" to enable`. */
+    disabledReason?: string;
+}
+
+const normalise = (value: unknown): string => {
+    if (typeof value === 'boolean') return value ? 'true' : 'false';
+    if (value === null || value === undefined) return '';
+    return String(value).trim().toLowerCase();
 };
+
+/** Boolean-aware compare. The old `String(a) === String(b)` treated `true` and `"True"` as different. */
+export const valueMatches = (actual: unknown, expected: unknown): boolean =>
+    normalise(actual) === normalise(expected);
+
+const describeGate = (controller: ScriptParameter, expected: string): string => {
+    // The script author's description beats the raw C# property name — the reader sees
+    // the form, not the source.
+    const label = (controller.description && controller.description.trim()) || controller.name;
+    if (normalise(expected) === 'true') return `Turn on "${label}" to enable`;
+    if (normalise(expected) === 'false') return `Turn off "${label}" to enable`;
+    return `Set "${label}" to "${expected}" to enable`;
+};
+
+/**
+ * Resolve EVERY parameter's state from one snapshot, once.
+ *
+ * The old form asked four render paths to decide independently whether a parameter was
+ * enabled, and each action button then inherited a bare `disabled` flag with no reason.
+ * One resolved map is now the single source of truth for the form, its groups, the
+ * playlist configurator and validation — so a control cannot look live while being inert.
+ */
+export const resolveParameterStates = (params: ScriptParameter[]): Map<string, ParameterState> => {
+    const byName = new Map(params.map(p => [p.name, p]));
+    const states = new Map<string, ParameterState>();
+
+    params.forEach(p => {
+        const visible = evaluateVisibilityCondition(p.visibleWhen, params);
+        const expected = p.enabledWhenValue;
+        const controller = p.enabledWhenParam && expected !== undefined && expected !== ""
+            ? byName.get(p.enabledWhenParam)
+            : undefined;
+
+        // A gate naming a missing parameter never disabled anything; keep that behaviour.
+        const enabled = !controller || valueMatches(controller.value, expected);
+        states.set(p.name, {
+            visible,
+            enabled,
+            controlledBy: controller ? controller.name : undefined,
+            disabledReason: (!enabled && controller) ? describeGate(controller, expected!) : undefined,
+        });
+    });
+    return states;
+};
+
+/** Parameters the user can actually act on — hidden or gated ones must not block Run. */
+export const getActionableParameters = (
+    params: ScriptParameter[],
+    states: Map<string, ParameterState>
+): ScriptParameter[] => params.filter(p => {
+    const state = states.get(p.name);
+    return (state?.visible ?? true) && (state?.enabled ?? true);
+});
+
+/** Backwards-compatible single-parameter helpers for older call sites. */
+export const isParameterEnabled = (param: ScriptParameter, allParams: ScriptParameter[]): boolean =>
+    resolveParameterStates(allParams).get(param.name)?.enabled ?? true;
+
+export const getEnabledWhenHint = (param: ScriptParameter, allParams: ScriptParameter[]): string | undefined =>
+    resolveParameterStates(allParams).get(param.name)?.disabledReason;
 
 /**
  * Validates parameters according to their `required` and `pattern` attributes.

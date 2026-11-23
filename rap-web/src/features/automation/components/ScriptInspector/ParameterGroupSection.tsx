@@ -3,12 +3,13 @@ import { FontAwesomeIcon } from "@/components/ui/Icon";
 import { faChevronDown, faChevronRight, faExclamationCircle } from "@/components/ui/iconAliases";
 import type { Script, ScriptParameter } from "@/types/scriptModel";
 import { ParameterInput } from "./ParameterInput";
-import { validateParameters, isParameterEnabled } from '@/utils/parameterVisibility';
+import { validateParameters, getActionableParameters, type ParameterState } from '@/utils/parameterVisibility';
 
 interface ParameterGroupSectionProps {
     groupName: string;
     parameters: ScriptParameter[];
     allParameters: ScriptParameter[];
+    states: Map<string, ParameterState>;
     handleParameterChange: (index: number, value: string | number | boolean) => void;
     script: Script;
     computeParameterOptions: (script: Script, paramName: string) => void;
@@ -23,6 +24,7 @@ export const ParameterGroupSection: React.FC<ParameterGroupSectionProps> = ({
     groupName,
     parameters,
     allParameters,
+    states,
     handleParameterChange,
     script,
     computeParameterOptions,
@@ -34,7 +36,7 @@ export const ParameterGroupSection: React.FC<ParameterGroupSectionProps> = ({
 }) => {
     const containerRef = useRef<HTMLDivElement>(null);
 
-    const validationErrors = validateParameters(parameters);
+    const validationErrors = validateParameters(getActionableParameters(parameters, states));
     const hasErrors = validationErrors.length > 0;
 
     return (
@@ -81,7 +83,7 @@ export const ParameterGroupSection: React.FC<ParameterGroupSectionProps> = ({
                 <div className="p-5 space-y-5 bg-transparent w-full animate-in slide-in-from-top-2 duration-300">
                     {parameters.map((param) => {
                         const originalIndex = allParameters.findIndex(p => p.name === param.name);
-                        const isEnabled = isParameterEnabled(param, allParameters);
+                        const state = states.get(param.name);
                         return (
                             <ParameterInput
                                 key={originalIndex}
@@ -91,7 +93,8 @@ export const ParameterGroupSection: React.FC<ParameterGroupSectionProps> = ({
                                 onCompute={(paramName) => computeParameterOptions(script, paramName)}
                                 onPickObject={onPickObject}
                                 isComputing={isComputingOptions[param.name]}
-                                disabled={!isActionable || !isEnabled}
+                                disabled={!isActionable || !state?.enabled}
+                                disabledReason={state?.disabledReason}
                             />
                         );
                     })}

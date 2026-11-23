@@ -5,6 +5,7 @@ import { Script, ScriptParameter } from '@/types/scriptModel';
 import { ParameterInput } from '../ScriptInspector/ParameterInput';
 import { ParameterGroupSection } from '../ScriptInspector/ParameterGroupSection';
 import { filterVisibleParameters } from '@/utils/parameterVisibility';
+import { useParameterStates } from '../../hooks/useParameterStates';
 import { FontAwesomeIcon } from '@/components/ui/Icon';
 import { faArrowLeft } from '@/components/ui/iconAliases';
 
@@ -79,6 +80,8 @@ export const PlaylistItemConfig: React.FC<PlaylistItemConfigProps> = ({ scriptPa
             return { ...p, value, options: localOptions || p.options };
         });
     }, [script, savedParameters, computedOptionsMap]);
+
+    const parameterStates = useParameterStates(mergedParameters);
 
     const visibleParameters = useMemo(() => {
         return filterVisibleParameters(mergedParameters);
@@ -179,6 +182,7 @@ export const PlaylistItemConfig: React.FC<PlaylistItemConfigProps> = ({ scriptPa
             {/* Render Ungrouped Parameters First */}
             {ungroupedParams.map((param) => {
                 const originalIndex = mergedParameters.findIndex(p => p.name === param.name);
+                const state = parameterStates.get(param.name);
                 return (
                     <ParameterInput
                         key={originalIndex}
@@ -188,7 +192,8 @@ export const PlaylistItemConfig: React.FC<PlaylistItemConfigProps> = ({ scriptPa
                         onCompute={(pName) => handleCompute(script, pName)}
                         onPickObject={handlePickObject}
                         isComputing={isComputingOptions[param.name]}
-                        disabled={false}
+                        disabled={!state?.enabled}
+                        disabledReason={state?.disabledReason}
                     />
                 );
             })}
@@ -200,6 +205,7 @@ export const PlaylistItemConfig: React.FC<PlaylistItemConfigProps> = ({ scriptPa
                     groupName={group.name}
                     parameters={group.params}
                     allParameters={mergedParameters}
+                    states={parameterStates}
                     handleParameterChange={handleParameterChange}
                     script={script}
                     computeParameterOptions={handleCompute}
