@@ -119,6 +119,10 @@ try
     builder.Services.AddCoreScriptEngineServices();
     builder.Services.AddSingleton<LocalMetadataService>();
     builder.Services.AddSingleton<ReplCatalogRouter>();
+    // Dynamo export runs in the desktop sidecar too: it needs no Revit document, so
+    // it must work while Revit is closed. The log path is the one this process
+    // already writes, so an export failure lands next to every other sidecar error.
+    builder.Services.AddSingleton(new DynamoExportGateway(logPath));
 
     using var app = builder.Build();
 

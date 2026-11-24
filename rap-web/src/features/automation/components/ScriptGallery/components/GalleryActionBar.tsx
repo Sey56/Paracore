@@ -316,7 +316,7 @@ export const GalleryActionBar: React.FC<GalleryActionBarProps> = ({
       )}
 
       <ExportDynamoModal isOpen={showExportDynamoModal} onClose={() => setShowExportDynamoModal(false)}
-        script={script} isRevitConnected={isRevitConnected} />
+        script={script} />
     </>
   );
 };

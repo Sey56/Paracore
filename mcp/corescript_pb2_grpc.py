@@ -5,7 +5,7 @@ import warnings
 
 import corescript_pb2 as corescript__pb2
 
-GRPC_GENERATED_VERSION = '1.76.0'
+GRPC_GENERATED_VERSION = '1.75.1'
 GRPC_VERSION = grpc.__version__
 _version_not_supported = False
 
@@ -18,7 +18,7 @@ except ImportError:
 if _version_not_supported:
     raise RuntimeError(
         f'The grpc package installed is at version {GRPC_VERSION},'
-        + ' but the generated code in corescript_pb2_grpc.py depends on'
+        + f' but the generated code in corescript_pb2_grpc.py depends on'
         + f' grpcio>={GRPC_GENERATED_VERSION}.'
         + f' Please upgrade your grpc module to grpcio>={GRPC_GENERATED_VERSION}'
         + f' or downgrade your generated code using grpcio-tools<={GRPC_VERSION}.'
@@ -63,6 +63,11 @@ class CoreScriptRunnerStub(object):
                 '/CoreScript.CoreScriptRunner/GetBulkMetadata',
                 request_serializer=corescript__pb2.GetBulkMetadataRequest.SerializeToString,
                 response_deserializer=corescript__pb2.GetBulkMetadataResponse.FromString,
+                _registered_method=True)
+        self.BuildDynamoExport = channel.unary_unary(
+                '/CoreScript.CoreScriptRunner/BuildDynamoExport',
+                request_serializer=corescript__pb2.BuildDynamoExportRequest.SerializeToString,
+                response_deserializer=corescript__pb2.BuildDynamoExportResponse.FromString,
                 _registered_method=True)
         self.GetContext = channel.unary_unary(
                 '/CoreScript.CoreScriptRunner/GetContext',
@@ -211,6 +216,17 @@ class CoreScriptRunnerServicer(object):
 
     def GetBulkMetadata(self, request, context):
         """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def BuildDynamoExport(self, request, context):
+        """Dynamo export, answered by the DESKTOP sidecar and never by the add-in.
+        ⚠ Export is a pure .NET compile plus a graph JSON build: it never touches a
+        Revit document, so it must NOT require Revit to be open (operator ruling
+        2026-11-24). Only the artifact WRITE needs the user-data folder, and that
+        is decided from the version the user selected in the modal.
+        """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
@@ -386,6 +402,11 @@ def add_CoreScriptRunnerServicer_to_server(servicer, server):
                     servicer.GetBulkMetadata,
                     request_deserializer=corescript__pb2.GetBulkMetadataRequest.FromString,
                     response_serializer=corescript__pb2.GetBulkMetadataResponse.SerializeToString,
+            ),
+            'BuildDynamoExport': grpc.unary_unary_rpc_method_handler(
+                    servicer.BuildDynamoExport,
+                    request_deserializer=corescript__pb2.BuildDynamoExportRequest.FromString,
+                    response_serializer=corescript__pb2.BuildDynamoExportResponse.SerializeToString,
             ),
             'GetContext': grpc.unary_unary_rpc_method_handler(
                     servicer.GetContext,
@@ -660,6 +681,33 @@ class CoreScriptRunner(object):
             '/CoreScript.CoreScriptRunner/GetBulkMetadata',
             corescript__pb2.GetBulkMetadataRequest.SerializeToString,
             corescript__pb2.GetBulkMetadataResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def BuildDynamoExport(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/CoreScript.CoreScriptRunner/BuildDynamoExport',
+            corescript__pb2.BuildDynamoExportRequest.SerializeToString,
+            corescript__pb2.BuildDynamoExportResponse.FromString,
             options,
             channel_credentials,
             insecure,

@@ -21,6 +21,11 @@ _GRPC_RECONNECT_OPTIONS = [
 # Global channel variable
 _channel = None
 
+# Dynamo export is a Roslyn parse + a `dotnet` compile of one small script. It is fast,
+# but it is NOT interactive: a missing deadline would hang the HTTP request forever
+# if the sidecar accepted the call and then wedged inside the compiler.
+EXPORT_TIMEOUT_S = 120
+
 class RevitConfig:
     def __init__(self):
         self.revit_install_path: Optional[str] = None
@@ -739,6 +744,68 @@ def get_bulk_metadata(projects_data: list):
         })
 
     return results
+
+def build_dynamo_export(export_kind, script_file, output_folder="", dynamo_version="3.3",
+                        class_prefix="", node_class_name="", assembly_name="", package_name="",
+                        graph_name="", params_file="", write_files=False,
+                        overwrite_existing=False):
+    """Run a Dynamo export in the desktop sidecar.
+
+    ⚠ Answered by the SIDECAR, not by Revit, and it does not need Revit to be open.
+    Export is a pure .NET compile plus a graph JSON build: it reads a .cs file and
+    writes a user-data folder, and never touches a document. Only the write path
+    cares where the folder is, and that comes from the version the user selected.
+
+    Returns the same envelope shape as `execute_script` failures so callers keep one
+    error path: {'is_success', 'error_message', ...} plus 'result' (the engine's
+    Result JSON, parsed) when the build ran at all.
+    """
+    try:
+        with get_corescript_runner_stub() as stub:
+            request = corescript_pb2.BuildDynamoExportRequest(
+                export_kind=export_kind,
+                script_file=script_file,
+                params_file=params_file or "",
+                class_prefix=class_prefix or "",
+                node_class_name=node_class_name or "",
+                assembly_name=assembly_name or "",
+                package_name=package_name or "",
+                graph_name=graph_name or "",
+                output_folder=output_folder or "",
+                dynamo_version=dynamo_version or "",
+                write_files=bool(write_files),
+                overwrite_existing=bool(overwrite_existing),
+            )
+            response = stub.BuildDynamoExport(request, timeout=EXPORT_TIMEOUT_S)
+    except grpc.RpcError as e:
+        if e.code() == grpc.StatusCode.UNAVAILABLE:
+            return {"is_success": False, "error_message": GRPC_UNAVAILABLE_MSG,
+                    "result": None, "unavailable": True}
+        if e.code() == grpc.StatusCode.UNIMPLEMENTED:
+            # An older sidecar that predates the export RPC. Say so plainly: the user's
+            # desktop app is out of date, not their script.
+            return {"is_success": False,
+                    "error_message": "This Paracore build cannot export Dynamo without Revit. "
+                                     "Rebuild and reinstall the desktop app, or open Revit and export there.",
+                    "result": None, "unavailable": True}
+        logging.error(format_grpc_error(e))
+        return {"is_success": False, "error_message": format_grpc_error(e),
+                "result": None, "unavailable": False}
+
+    result = None
+    if response.result_json:
+        try:
+            result = json.loads(response.result_json)
+        except ValueError:
+            result = None
+
+    return {
+        "is_success": bool(response.success),
+        "error_message": response.error_message or "",
+        "result": result,
+        "unavailable": False,
+    }
+
 
 def create_and_open_workspace(tool_path: str):
     """

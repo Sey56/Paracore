@@ -319,6 +319,7 @@ namespace CoreScript.Engine.Core
                     generatedSource = MethodExportParser.GenerateSource(classes);
 
                     report.Add("mode              Methods");
+                    report.Add("target            Dynamo " + dynamoVersion);
                     report.Add("source            " + sourceFile);
                     foreach (var c in classes)
                     {
@@ -338,11 +339,17 @@ namespace CoreScript.Engine.Core
                 string binDir = Path.Combine(packageDir, "bin");
                 string dllPath = Path.Combine(binDir, assemblyName + ".dll");
                 if (request.WriteFiles && File.Exists(dllPath) && !request.OverwriteExisting)
-                    throw new InvalidOperationException("Package already exists: " + packageDir + "\nTurn ON Overwrite Existing to replace it.");
+                    throw new InvalidOperationException("Package already exists: " + packageDir +
+                        "\nTurn ON Overwrite Existing to replace it, or enter a different package name.");
 
                 var built = DynamoLibraryCompiler.Build(generatedSource, assemblyName);
                 if (!built.Success)
                     throw new InvalidOperationException("Dynamo library compilation failed:\n" + built.Errors);
+                if (built.Assembly.Length == 0)
+                    throw new InvalidOperationException("Dynamo library compilation produced an empty assembly.");
+                if (built.Documentation.Length == 0)
+                    throw new InvalidOperationException(
+                        "Dynamo library compilation produced no XML documentation. The exported node tooltips would be empty.");
 
                 string contractPath = Path.Combine(packageDir, "contract.json");
                 string sourceHash = Sha256Hex(File.ReadAllBytes(sourceFile));
@@ -542,7 +549,10 @@ namespace CoreScript.Engine.Core
             public string ReturnType = "";
             public string Body = "";
             public string Summary = "";
+            public string ReturnsDoc = "";
+            public string SearchDoc = "";
             public List<MethodExportParam> Parameters = new();
+            public List<string> ParamDocs = new();
         }
 
         private sealed class MethodExportClass
@@ -559,160 +569,109 @@ namespace CoreScript.Engine.Core
                 "int", "long", "short", "byte", "double", "float", "decimal", "bool", "string", "object"
             };
 
-            private static readonly string[] HostOnlyTokens =
+            private static readonly Dictionary<string, string> HostOnlyTokens = new(StringComparer.Ordinal)
             {
-                "ScriptApi", "Println", "GetElements", "Transact(", "Autodesk.", "FilteredElementCollector"
+                ["ScriptApi"] = "ScriptApi",
+                ["Println"] = "Println",
+                ["GetElements"] = "GetElements",
+                ["Doc"] = "Doc",
+                ["Transact"] = "Transact(",
+                ["Autodesk"] = "Autodesk.",
+                ["FilteredElementCollector"] = "FilteredElementCollector"
             };
 
             public static List<MethodExportClass> Parse(string source, string classPrefix)
             {
-                string[] lines = source.Replace("\r\n", "\n").Split('\n');
+                string normalized = (source ?? "").Replace("\r\n", "\n");
+                SyntaxTree tree = CSharpSyntaxTree.ParseText(normalized);
                 var result = new List<MethodExportClass>();
-                MethodExportClass? current = null;
-                int classDepth = 0;
-                string pendingSummary = "";
-                int i = 0;
 
-                while (i < lines.Length)
+                foreach (ClassDeclarationSyntax cls in tree.GetRoot().DescendantNodes()
+                    .OfType<ClassDeclarationSyntax>())
                 {
-                    string s = lines[i].Trim();
+                    if (!cls.Modifiers.Any(m => m.IsKind(SyntaxKind.PublicKeyword)) ||
+                        !cls.Modifiers.Any(m => m.IsKind(SyntaxKind.StaticKeyword))) continue;
+                    if (cls.TypeParameterList != null)
+                        throw new InvalidOperationException("Generic class '" + cls.Identifier.Text +
+                            "' cannot be exported as Dynamo ZeroTouch nodes. Use a non-generic public static class.");
 
-                    if (s.StartsWith("/// <summary>") && s.Contains("</summary>"))
+                    string name = cls.Identifier.Text;
+                    if (!string.IsNullOrWhiteSpace(classPrefix) &&
+                        !name.StartsWith(classPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+
+                    string classSummary = XmlTag(LeadingTrivia(cls), "summary");
+                    var exported = new MethodExportClass { Name = name, Summary = classSummary };
+
+                    foreach (MethodDeclarationSyntax method in cls.Members.OfType<MethodDeclarationSyntax>())
                     {
-                        pendingSummary = ExtractTag(s, "summary");
-                        i++;
-                        continue;
+                        if (!method.Modifiers.Any(m => m.IsKind(SyntaxKind.PublicKeyword)) ||
+                            !method.Modifiers.Any(m => m.IsKind(SyntaxKind.StaticKeyword)) ||
+                            method.Body == null) continue;
+                        MethodExportMethod? parsed = ParseMethod(method, classSummary);
+                        if (parsed != null) exported.Methods.Add(parsed);
                     }
 
-                    if (s.StartsWith("public static class "))
-                    {
-                        string name = ClassName(s);
-                        bool include = string.IsNullOrWhiteSpace(classPrefix) ||
-                                       name.StartsWith(classPrefix, StringComparison.OrdinalIgnoreCase);
-                        if (!include)
-                        {
-                            current = null;
-                            pendingSummary = "";
-                            i++;
-                            continue;
-                        }
-
-                        current = new MethodExportClass { Name = name, Summary = pendingSummary };
-                        result.Add(current);
-                        classDepth = BraceDelta(s);
-                        pendingSummary = "";
-                        i++;
-                        continue;
-                    }
-
-                    if (current == null)
-                    {
-                        i++;
-                        continue;
-                    }
-
-                    classDepth += BraceDelta(s);
-                    if (classDepth <= 0)
-                    {
-                        current = null;
-                        pendingSummary = "";
-                        i++;
-                        continue;
-                    }
-
-                    if (s.StartsWith("public static "))
-                    {
-                        MethodExportMethod? method = ParseMethod(lines, ref i, pendingSummary, current.Summary, ref classDepth);
-                        if (method != null) current.Methods.Add(method);
-                        pendingSummary = "";
-                        continue;
-                    }
-
-                    i++;
+                    result.Add(exported);
                 }
 
                 return result;
             }
 
-            private static MethodExportMethod? ParseMethod(
-                string[] lines, ref int i, string methodSummary, string classSummary, ref int classDepth)
+            private static MethodExportMethod? ParseMethod(MethodDeclarationSyntax method, string classSummary)
             {
-                string sig = lines[i].Trim();
-                string after = sig.Substring("public static ".Length).Trim();
-                int open = after.IndexOf('(');
-                int close = after.LastIndexOf(')');
-                if (open <= 0 || close <= open) { i++; return null; }
+                string name = method.Identifier.Text;
+                if (method.TypeParameterList != null)
+                    throw new InvalidOperationException("Method '" + name +
+                        "' is generic. Open generic methods cannot be exported as Dynamo nodes; use scalar types.");
 
-                string head = after.Substring(0, open).Trim();
-                string[] headParts = head.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-                if (headParts.Length < 2) { i++; return null; }
-
-                string name = headParts[headParts.Length - 1];
-                string returnType = string.Join(" ", headParts.Take(headParts.Length - 1));
+                string returnType = method.ReturnType.ToString().Trim();
                 if (!SupportedTypes.Contains(returnType))
                     throw new InvalidOperationException("Unsupported return type '" + returnType + "' on " + name +
                         ". Use int/long/short/byte/double/float/decimal/bool/string/object.");
 
                 var parameters = new List<MethodExportParam>();
-                string paramsText = after.Substring(open + 1, close - open - 1).Trim();
-                if (!string.IsNullOrEmpty(paramsText))
+                var paramDocs = new List<string>();
+                string trivia = LeadingTrivia(method);
+                foreach (ParameterSyntax p in method.ParameterList.Parameters)
                 {
-                    foreach (string raw in paramsText.Split(','))
-                    {
-                        string part = raw.Trim();
-                        if (string.IsNullOrEmpty(part)) continue;
-                        string[] bits = part.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-                        if (bits.Length < 2) continue;
-                        string pname = bits[bits.Length - 1];
-                        string ptype = string.Join(" ", bits.Take(bits.Length - 1))
-                            .Replace("params ", "").Trim();
-                        if (!SupportedTypes.Contains(ptype))
-                            throw new InvalidOperationException("Unsupported parameter type '" + ptype + "' on " + name +
-                                "." + pname + ". Use scalar types only.");
-                        parameters.Add(new MethodExportParam { Type = ptype, Name = pname });
-                    }
+                    if (p.Modifiers.Count > 0)
+                        throw new InvalidOperationException("Parameter '" + p.Identifier.Text + "' on " + name +
+                            " uses 'ref', 'out' or 'in', which Dynamo ZeroTouch nodes cannot expose.");
+                    string ptype = p.Type?.ToString().Trim() ?? "";
+                    if (!SupportedTypes.Contains(ptype))
+                        throw new InvalidOperationException("Unsupported parameter type '" + ptype + "' on " + name +
+                            "." + p.Identifier.Text + ". Use scalar types only.");
+                    string pname = p.Identifier.Text;
+                    parameters.Add(new MethodExportParam { Type = ptype, Name = pname });
+                    paramDocs.Add(XmlParamTag(trivia, pname));
                 }
 
-                var bodyLines = new List<string>();
-                int depth = BraceDelta(sig);
-                i++;
-                while (i < lines.Length)
+                foreach (IdentifierNameSyntax id in method.Body!.DescendantNodesAndSelf()
+                    .OfType<IdentifierNameSyntax>())
                 {
-                    string line = lines[i];
-                    bodyLines.Add(line);
-                    int d = BraceDelta(line);
-                    depth += d;
-                    classDepth += d;
-                    i++;
-                    if (depth <= 0) break;
+                    if (!HostOnlyTokens.TryGetValue(id.Identifier.Text, out string? token)) continue;
+                    throw new InvalidOperationException("Method " + name + " cannot be exported: it uses the " +
+                        "host-only token '" + token + "'. A Methods export is a standalone Dynamo node compiled " +
+                        "against plain .NET, so it cannot call Revit or Paracore engine APIs. Remove the token " +
+                        "and express the logic as pure .NET, or keep this script as a gallery script.");
                 }
 
-                string body = string.Join("\n", bodyLines).Trim();
-                if (body.StartsWith("{") && body.EndsWith("}"))
-                    body = body.Substring(1, body.Length - 2).Trim();
+                string summary = XmlTag(trivia, "summary");
+                if (string.IsNullOrWhiteSpace(summary)) summary = classSummary;
+                if (string.IsNullOrWhiteSpace(summary))
+                    summary = "Dynamo node generated from Paracore method " + name + ".";
 
-                foreach (string token in HostOnlyTokens)
-                {
-                    if (body.Contains(token))
-                        throw new InvalidOperationException("Method " + name + " cannot be exported: it uses the " +
-                            "host-only token '" + token + "'. A Methods export is a standalone Dynamo node compiled " +
-                            "against plain .NET, so it cannot call Revit or Paracore engine APIs. Remove the token " +
-                            "and express the logic as pure .NET, or keep this script as a gallery script.");
-                }
-
-                string summary = string.IsNullOrWhiteSpace(methodSummary)
-                    ? (string.IsNullOrWhiteSpace(classSummary)
-                        ? "Dynamo node generated from Paracore method " + name + "."
-                        : classSummary)
-                    : methodSummary;
-
+                string body = string.Join("\n", method.Body!.Statements.Select(s => s.ToString()));
                 return new MethodExportMethod
                 {
                     Name = name,
                     ReturnType = returnType,
                     Body = body,
                     Summary = summary,
-                    Parameters = parameters
+                    ReturnsDoc = XmlTag(trivia, "returns"),
+                    SearchDoc = XmlTag(trivia, "search"),
+                    Parameters = parameters,
+                    ParamDocs = paramDocs
                 };
             }
 
@@ -744,12 +703,24 @@ namespace CoreScript.Engine.Core
                         sb.AppendLine("        /// <summary>");
                         sb.AppendLine("        /// " + XmlEscape(m.Summary));
                         sb.AppendLine("        /// </summary>");
-                        foreach (MethodExportParam a in m.Parameters)
+                        for (int i = 0; i < m.Parameters.Count; i++)
+                        {
+                            MethodExportParam a = m.Parameters[i];
+                            string doc = i < m.ParamDocs.Count && !string.IsNullOrWhiteSpace(m.ParamDocs[i])
+                                ? m.ParamDocs[i]
+                                : a.Name + " value.";
                             sb.AppendLine("        /// <param name=\"" + a.Name + "\">" +
-                                          XmlEscape(a.Name + " value.") + "</param>");
-                        sb.AppendLine("        /// <returns name=\"result\">Result of " +
-                                      XmlEscape(m.Name) + ".</returns>");
-                        sb.AppendLine("        /// <search>paracore, " + m.Name.ToLowerInvariant() + "</search>");
+                                          XmlEscape(doc) + "</param>");
+                        }
+                        string returns = string.IsNullOrWhiteSpace(m.ReturnsDoc)
+                            ? "Result of " + m.Name + "."
+                            : m.ReturnsDoc;
+                        sb.AppendLine("        /// <returns name=\"result\">" +
+                                      XmlEscape(returns) + "</returns>");
+                        string search = string.IsNullOrWhiteSpace(m.SearchDoc)
+                            ? "paracore, " + m.Name.ToLowerInvariant()
+                            : m.SearchDoc;
+                        sb.AppendLine("        /// <search>" + XmlEscape(search) + "</search>");
 
                         var sig = new List<string>();
                         foreach (MethodExportParam a in m.Parameters) sig.Add(a.Type + " " + a.Name);
@@ -757,7 +728,7 @@ namespace CoreScript.Engine.Core
                                       "(" + string.Join(", ", sig) + ")");
                         sb.AppendLine("        {");
                         foreach (string line in m.Body.Split('\n'))
-                            sb.AppendLine("            " + line.Trim());
+                            sb.AppendLine("            " + line);
                         sb.AppendLine("        }");
                         sb.AppendLine();
                     }
@@ -769,33 +740,44 @@ namespace CoreScript.Engine.Core
                 return sb.ToString();
             }
 
-            private static string ClassName(string line)
+            private static string LeadingTrivia(SyntaxNode node) =>
+                node.GetLeadingTrivia().ToFullString();
+
+            private static string XmlTag(string trivia, string tag)
             {
-                string rest = line.Substring("public static class ".Length).Trim();
-                int brace = rest.IndexOf('{');
-                if (brace >= 0) rest = rest.Substring(0, brace).Trim();
-                return rest;
+                string pattern = "<" + tag + "\\b[^>]*>(.*?)</" + tag + ">";
+                System.Text.RegularExpressions.Match match = System.Text.RegularExpressions.Regex.Match(
+                    trivia, pattern,
+                    System.Text.RegularExpressions.RegexOptions.Singleline |
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                return match.Success ? CleanXmlText(match.Groups[1].Value) : "";
             }
 
-            private static int BraceDelta(string line)
+            private static string XmlParamTag(string trivia, string name)
             {
-                int open = 0, close = 0;
-                foreach (char ch in line)
+                string pattern = "<param\\s+name=\"" + System.Text.RegularExpressions.Regex.Escape(name) +
+                                 "\"\\s*>(.*?)</param>";
+                System.Text.RegularExpressions.Match match = System.Text.RegularExpressions.Regex.Match(
+                    trivia, pattern,
+                    System.Text.RegularExpressions.RegexOptions.Singleline |
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                return match.Success ? CleanXmlText(match.Groups[1].Value) : "";
+            }
+
+            private static string CleanXmlText(string value)
+            {
+                string[] lines = (value ?? "").Replace("\r\n", "\n").Split('\n');
+                var cleaned = new List<string>();
+                foreach (string raw in lines)
                 {
-                    if (ch == '{') open++;
-                    else if (ch == '}') close++;
+                    string line = raw.Trim();
+                    if (line.StartsWith("///", StringComparison.Ordinal)) line = line.Substring(3).Trim();
+                    line = System.Text.RegularExpressions.Regex.Replace(
+                        line, "</?(?:para|summary|remarks)\\b[^>]*>", "",
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
+                    if (line.Length > 0) cleaned.Add(line);
                 }
-                return open - close;
-            }
-
-            private static string ExtractTag(string line, string tag)
-            {
-                string open = "<" + tag + ">";
-                string close = "</" + tag + ">";
-                int a = line.IndexOf(open, StringComparison.Ordinal);
-                int b = line.IndexOf(close, StringComparison.Ordinal);
-                if (a < 0 || b <= a) return "";
-                return line.Substring(a + open.Length, b - a - open.Length).Trim();
+                return string.Join(" ", cleaned);
             }
         }
     }

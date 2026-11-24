@@ -9,6 +9,12 @@ service CoreScriptRunner {
   rpc GetScriptParameters (GetScriptParametersRequest) returns (GetScriptParametersResponse);
   rpc GetCombinedScript (GetCombinedScriptRequest) returns (GetCombinedScriptResponse);
   rpc GetBulkMetadata (GetBulkMetadataRequest) returns (GetBulkMetadataResponse);
+  // Dynamo export, answered by the DESKTOP sidecar and never by the add-in.
+  // ⚠ Export is a pure .NET compile plus a graph JSON build: it never touches a
+  //   Revit document, so it must NOT require Revit to be open (operator ruling
+  //   2026-11-24). Only the artifact WRITE needs the user-data folder, and that
+  //   is decided from the version the user selected in the modal.
+  rpc BuildDynamoExport (BuildDynamoExportRequest) returns (BuildDynamoExportResponse);
   rpc GetContext (GetContextRequest) returns (GetContextResponse);
   rpc CreateAndOpenWorkspace (CreateWorkspaceRequest) returns (CreateWorkspaceResponse);
   rpc GetScriptManifest (GetScriptManifestRequest) returns (GetScriptManifestResponse);
@@ -363,6 +369,34 @@ message ScriptProjectFiles {
 
 message GetBulkMetadataResponse {
   repeated ScriptMetadataResponse project_metadata = 1;
+}
+
+// ── Dynamo export (desktop sidecar) ───────────────────────────────────────────
+// The mirrors of CoreScript.Engine.Core.DynamoExportService.Request / Result.
+// ⚠ DELIBERATELY FLAT STRINGS, NOT A PARSED MODEL: the engine owns the request
+//   shape and the acceptance rules. Duplicating them here would create a second
+//   definition that can drift; this contract only carries the request through.
+message BuildDynamoExportRequest {
+  string export_kind = 1;            // "Methods" | "Graph"
+  string script_file = 2;            // absolute path to the entry .cs
+  string params_file = 3;            // optional companion Params.cs
+  string class_prefix = 4;
+  string node_class_name = 5;
+  string assembly_name = 6;
+  string package_name = 7;
+  string graph_name = 8;
+  string output_folder = 9;          // resolved by the caller; empty = engine default
+  string dynamo_version = 10;        // target Dynamo engine, e.g. "3.3" / "3.4" / "4.0"
+  bool write_files = 11;             // false = dry run, nothing touched
+  bool overwrite_existing = 12;
+}
+
+message BuildDynamoExportResponse {
+  bool success = 1;
+  string error_message = 2;
+  // The engine's Result.ToJson() envelope, verbatim. Artifact BYTES travel inside
+  // it as base64, so a caller can hash and write without a second round trip.
+  string result_json = 3;
 }
 
 message ScriptMetadataResponse {

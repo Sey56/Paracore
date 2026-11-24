@@ -1,14 +1,26 @@
 """Backend bridge to the product-owned Dynamo export helpers in CoreScript.Engine.
 
-The Python side intentionally contains no parser or compiler logic. It builds a tiny
-gallery script that calls DynamoExportService, runs it through the existing Revit gRPC
-path, and optionally writes the returned artifacts. The single implementation lives in
-the engine and is shared with the gallery harness.
+Revision 2026-11-24 (operator ruling): export MUST work with Revit closed.
+
+Export compiles pure .NET and builds graph JSON. It never reads a Revit document, so
+the previous route — build a driver script and send it to Revit over ExecuteScript —
+was a false dependency that made the whole feature unusable outside Revit. The call
+now goes to the DESKTOP SIDECAR (`BuildDynamoExport`), which runs the same engine
+code in-process. Revit does not have to be running, and the gallery-script
+acceptance decisions (is this script exportable?) are made there, in the product's
+own parser, not by Revit.
+
+⚠ The version is the USER'S choice. With Revit closed there is no connected year to
+   read, so the modal's dropdown decides both the target Dynamo engine and the
+   `%APPDATA%\\Dynamo\\Dynamo Revit\\<data folder>` write path. Those folders exist on
+   disk for every installed Dynamo version whether or not that Revit is running.
+
+The Python side still contains no parser or compiler logic. The single
+implementation lives in the engine and is shared with the gallery harness.
 """
 
 import base64
 import hashlib
-import json
 import logging
 import os
 from typing import Any, Dict, List, Optional
@@ -16,7 +28,6 @@ from typing import Any, Dict, List, Optional
 import grpc_client
 from utils import resolve_script_path
 
-MARKER = "__PARACORE_DYNAMO_EXPORT_JSON__"
 # 4.9.0 ships exactly two export kinds: Methods and Graph.
 # Standalone Params and DesignTables were retired; the engine's Params parser stays
 # internal to Graph's script reader, not a user-facing export kind.
@@ -54,13 +65,6 @@ def _resolve_sources(project_path: str, export_kind: str) -> Dict[str, str]:
     if not files:
         raise FileNotFoundError(f"No .cs files in {scripts_dir}")
 
-    # Graph is derived from the selected script: it needs the tool source, not a Params file.
-    if export_kind == "Graph":
-        preferred = [f for f in files if os.path.splitext(os.path.basename(f))[0] ==
-                     os.path.basename(project_path.rstrip("\\/"))]
-        source = preferred[0] if preferred else files[0]
-        return {"SourceParamsFile": "", "SourceScriptFile": source}
-
     preferred = [f for f in files if os.path.splitext(os.path.basename(f))[0] ==
                  os.path.basename(project_path.rstrip("\\/"))]
 
@@ -68,48 +72,29 @@ def _resolve_sources(project_path: str, export_kind: str) -> Dict[str, str]:
     return {"SourceParamsFile": "", "SourceScriptFile": source}
 
 
-def _cs_string(value: Optional[str]) -> str:
-    return json.dumps(value or "", ensure_ascii=False)
-
-
-def _build_driver_script(kind: str, sources: Dict[str, str], request: Dict[str, Any]) -> str:
-    lines = [
-        "var __exportRequest = new CoreScript.Engine.Core.DynamoExportService.Request(",
-        f'    Mode: {_cs_string(kind)},',
-        f'    SourceParamsFile: {_cs_string(sources.get("SourceParamsFile"))},',
-        f'    SourceScriptFile: {_cs_string(sources.get("SourceScriptFile"))},',
-        f'    ClassPrefix: {_cs_string(request.get("classPrefix"))},',
-        f'    NodeClassName: {_cs_string(request.get("nodeClassName"))},',
-        f'    AssemblyName: {_cs_string(request.get("assemblyName"))},',
-        f'    PackageName: {_cs_string(request.get("packageName"))},',
-        f'    OutputFolder: {_cs_string(request.get("outputFolder"))},',
-        f'    DynamoVersion: {_cs_string(request.get("dynamoVersion") or "3.3")},',
-        f'    GraphName: {_cs_string(request.get("graphName"))},',
-        f'    WriteFiles: {"true" if request.get("dryRun") is False else "false"},',
-        f'    OverwriteExisting: {"true" if request.get("overwriteExisting") else "false"});',
-        "var __exportResult = CoreScript.Engine.Core.DynamoExportService.Build(__exportRequest);",
-        f'Println("{MARKER}" + __exportResult.ToJson());',
-    ]
-    return "\n".join(lines)
-
-
-def _parse_driver_response(response: Dict[str, Any]) -> Dict[str, Any]:
-    if not response.get("is_success"):
-        raise RuntimeError(response.get("error_message") or "Dynamo export script failed")
-
-    output = response.get("output") or ""
-    for line in output.splitlines():
-        if MARKER in line:
-            payload = line.split(MARKER, 1)[1].strip()
-            return json.loads(payload)
-    raise RuntimeError("Dynamo export helper returned no result envelope")
+def _normalize_revit_year(value: Any) -> Optional[str]:
+    """Accept both marketing years and build-style Revit version numbers."""
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    if raw in REVIT_TARGETS:
+        return raw
+    major = raw.split(".")[0]
+    short_to_year = {"25": "2025", "26": "2026", "27": "2027"}
+    return short_to_year.get(major)
 
 
 def _apply_revit_target(payload: Dict[str, Any], kind: str) -> None:
-    """Resolve the Revit year chosen in the modal into engine version + output path."""
-    target = REVIT_TARGETS.get(str(payload.get("revitYear") or "").strip())
-    if not target:
+    """Resolve the Revit year chosen in the modal into engine version + output path.
+
+    ⚠ This runs whether or not Revit is open. The dropdown is the source of truth;
+    nothing here asks Revit what version is running.
+    """
+    year = _normalize_revit_year(payload.get("revitYear"))
+    if not year:
         return
+    target = REVIT_TARGETS[year]
+    payload["revitYear"] = year
     # The target Dynamo version (3.3 / 3.4 / 4.0) goes into manifest metadata for
     # both export kinds. The .dyn workspace format is always 3.3 (see engine); the
     # version recorded here is the TARGET Dynamo engine, not the workspace format.
@@ -139,20 +124,56 @@ def export_dynamo(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     project_path = resolve_script_path(script_path)
     sources = _resolve_sources(project_path, kind)
-    driver = _build_driver_script(kind, sources, payload)
 
-    response = grpc_client.execute_script(driver, "[]", source="Paracore")
-    result = _parse_driver_response(response)
+    dry_run = payload.get("dryRun", True)
+    response = grpc_client.build_dynamo_export(
+        export_kind=kind,
+        script_file=sources.get("SourceScriptFile") or "",
+        output_folder=str(payload.get("outputFolder") or ""),
+        dynamo_version=str(payload.get("dynamoVersion") or ""),
+        class_prefix=str(payload.get("classPrefix") or ""),
+        node_class_name=str(payload.get("nodeClassName") or ""),
+        assembly_name=str(payload.get("assemblyName") or ""),
+        package_name=str(payload.get("packageName") or ""),
+        graph_name=str(payload.get("graphName") or ""),
+        params_file=sources.get("SourceParamsFile") or "",
+        write_files=dry_run is False,
+        overwrite_existing=bool(payload.get("overwriteExisting")),
+    )
 
-    if not result.get("Success"):
+    envelope = {
+        "export_kind": kind,
+        "revit_year": str(payload.get("revitYear") or ""),
+        "dynamo_version": str(payload.get("dynamoVersion") or ""),
+        "output_folder": str(payload.get("outputFolder") or ""),
+        "dry_run": bool(dry_run),
+    }
+
+    if response.get("unavailable"):
+        # The sidecar could not be reached at all, or it predates the export RPC.
+        # ⚠ Do NOT say "open Revit": that is the message this change removes.
         return {
             "is_success": False,
-            "export_kind": kind,
-            "dry_run": bool(payload.get("dryRun", True)),
+            **envelope,
+            "report": [],
+            "artifacts": [],
+            "contract_sha256": "",
+            "error_message": response.get("error_message") or "Paracore desktop service is unavailable.",
+        }
+
+    result = response.get("result") or {}
+
+    if not response.get("is_success") or not result.get("Success"):
+        error = (result.get("ErrorMessage")
+                 or response.get("error_message")
+                 or "Dynamo export failed")
+        return {
+            "is_success": False,
+            **envelope,
             "report": result.get("Report", []),
             "artifacts": [],
             "contract_sha256": "",
-            "error_message": result.get("ErrorMessage") or "Dynamo export failed",
+            "error_message": error,
         }
 
     package_dir = result.get("PackageDir") or ""
@@ -162,7 +183,7 @@ def export_dynamo(payload: Dict[str, Any]) -> Dict[str, Any]:
         encoded = artifact.get("Bytes") or ""
         data = base64.b64decode(encoded)
         target = os.path.join(package_dir, relative) if package_dir else relative
-        if payload.get("dryRun") is False:
+        if dry_run is False:
             parent = os.path.dirname(target)
             if parent and not os.path.isdir(parent):
                 os.makedirs(parent, exist_ok=True)
@@ -184,8 +205,7 @@ def export_dynamo(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     return {
         "is_success": True,
-        "export_kind": kind,
-        "dry_run": bool(payload.get("dryRun", True)),
+        **envelope,
         "report": result.get("Report", []),
         "artifacts": artifacts,
         "contract_sha256": result.get("ContractSha256") or "",

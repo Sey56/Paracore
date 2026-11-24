@@ -36,15 +36,18 @@ namespace Paracore.Server.Services
 
         private readonly ReplCatalogRouter _catalog;
         private readonly LocalMetadataService _metadata;
+        private readonly DynamoExportGateway _dynamoExport;
 
         public CoreScriptProxyService(
             AddinBridgeService bridge,
             LocalMetadataService metadata,
-            ReplCatalogRouter catalog)
+            ReplCatalogRouter catalog,
+            DynamoExportGateway dynamoExport)
         {
             _bridge = bridge;
             _metadata = metadata;
             _catalog = catalog;
+            _dynamoExport = dynamoExport;
         }
 
         public override Task<BuildScriptResponse> BuildScript(BuildScriptRequest request, ServerCallContext context)
@@ -110,6 +113,22 @@ namespace Paracore.Server.Services
             return LocalMetadata
                 ? Task.FromResult(_metadata.GetBulkMetadata(request))
                 : _bridge.RelayTaskAsync<GetBulkMetadataRequest, GetBulkMetadataResponse>("GetBulkMetadata", request);
+        }
+
+        /// <summary>
+        /// Dynamo export — answered HERE, always, and never relayed to Revit.
+        ///
+        /// ⚠ This is not an optimisation. Export compiles a pure .NET script and serialises
+        /// a graph; it reads no document, so requiring Revit would be a false dependency
+        /// that makes the feature unusable exactly when a user is preparing a graph
+        /// outside Revit. There is deliberately no relay branch and no environment
+        /// switch: unlike metadata, there is no A/B comparison worth having, because
+        /// the add-in would just run this same engine code in a slower process that is
+        /// sometimes absent.
+        /// </summary>
+        public override Task<BuildDynamoExportResponse> BuildDynamoExport(BuildDynamoExportRequest request, ServerCallContext context)
+        {
+            return _dynamoExport.BuildAsync(request, context);
         }
 
         public override Task<GetContextResponse> GetContext(GetContextRequest request, ServerCallContext context)

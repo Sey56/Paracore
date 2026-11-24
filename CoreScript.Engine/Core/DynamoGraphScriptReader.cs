@@ -2,8 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
-using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -11,12 +9,11 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace CoreScript.Engine.Core
 {
     /// <summary>
-    /// Reads a Paracore gallery script and decides whether it can become a Dynamo graph.
+    /// Reads a Paracore gallery script and derives the DesignScript-safe body of a Dynamo Graph.
     ///
-    /// A gallery script is graphable when it declares a public Params class (the parameter
-    /// contract) and its logic is pure .NET that a Dynamo CodeBlock can execute. Host-bound
-    /// logic — Revit API calls, the engine's own helper APIs — cannot run inside a Dynamo
-    /// CodeBlock, so those scripts are refused with a message that names the offending token.
+    /// A gallery script is graphable when it declares a public Params class and its logic is pure
+    /// .NET that a Dynamo CodeBlock can execute. The decision is made from the Roslyn syntax tree:
+    /// comments, string literals and member names cannot become phantom graph inputs.
     /// </summary>
     internal sealed class GraphScriptModel
     {
@@ -56,30 +53,41 @@ namespace CoreScript.Engine.Core
 
     internal static class GraphScriptReader
     {
-        /// <summary>
-        /// Tokens that only exist inside the Paracore engine / Revit host. A Dynamo CodeBlock
-        /// has no access to them, so a script that uses one cannot become a graph.
-        /// </summary>
-        private static readonly string[] HostOnlyTokens =
+        private static readonly HashSet<string> SupportedDeclarationTypes = new(StringComparer.Ordinal)
         {
-            "GetElements<", "GetElements(", "Doc", "Doc.", "FilteredElementCollector",
-            "ScriptApi", "Println(", "Show(", "Transact(", "Autodesk.",
-            "GetNum(", "GetStr(", "SetParam(", "GetElements",
-            "List<Wall>", "Wall>", "Wall ", "ElementId", "Element "
+            "var", "double", "int", "long", "short", "byte", "float", "decimal", "bool", "string", "object"
         };
 
-        /// <summary>
-        /// Engine APIs the gallery provides that have no Dynamo equivalent.
-        /// </summary>
-        private static readonly string[] EngineOnlyTokens =
+        private static readonly HashSet<string> BuiltinIdentifiers = new(StringComparer.Ordinal)
         {
-            "GetNum(", "GetStr(", "SetParam("
+            "Math", "Ceiling", "Floor", "Abs", "Sqrt", "Min", "Max", "Pow", "Round", "Truncate",
+            "PI", "E", "Double", "Int", "String", "Boolean"
         };
 
-        /// <summary>
-        /// Parses the script and returns its graph model, or throws with a message the user can
-        /// act on: what is missing and what would make it exportable.
-        /// </summary>
+        private static readonly Dictionary<string, int> MathCallArity = new(StringComparer.Ordinal)
+        {
+            ["Ceiling"] = 1,
+            ["Floor"] = 1,
+            ["Abs"] = 1,
+            ["Sqrt"] = 1,
+            ["Min"] = 2,
+            ["Max"] = 2,
+            ["Pow"] = 2,
+            ["Round"] = 1,
+            ["Truncate"] = 1
+        };
+
+        private static readonly HashSet<string> HostOnlyIdentifiers = new(StringComparer.Ordinal)
+        {
+            "GetElements", "Doc", "FilteredElementCollector", "ScriptApi", "Println", "Show",
+            "Transact", "Autodesk", "GetNum", "GetStr", "SetParam", "ElementId", "Wall", "Element"
+        };
+
+        private static readonly HashSet<string> EngineOnlyIdentifiers = new(StringComparer.Ordinal)
+        {
+            "GetNum", "GetStr", "SetParam"
+        };
+
         public static GraphScriptModel Read(string sourceFile)
         {
             if (string.IsNullOrWhiteSpace(sourceFile))
@@ -101,10 +109,8 @@ namespace CoreScript.Engine.Core
                 Summary = scriptName
             };
 
-            var tree = CSharpSyntaxTree.ParseText(source.Replace("\r\n", "\n"));
+            SyntaxTree tree = CSharpSyntaxTree.ParseText(source.Replace("\r\n", "\n"));
 
-            // ---- 1. The Params class is the parameter contract. Without it there is nothing
-            //         for Dynamo to supply, so the script cannot become a graph.
             ClassDeclarationSyntax? paramsClass = tree.GetRoot().DescendantNodes()
                 .OfType<ClassDeclarationSyntax>()
                 .FirstOrDefault(c => c.Identifier.Text == "Params" &&
@@ -125,100 +131,63 @@ namespace CoreScript.Engine.Core
                     "auto-properties, so there is nothing for Dynamo to supply. Use lines like " +
                     "'public int MaxLengthMm { get; set; } = 2000;' and export again.");
 
-            // ---- 2. Find the logic. Either a public static method, or top-level statements.
             MethodDeclarationSyntax? method = tree.GetRoot().DescendantNodes()
                 .OfType<MethodDeclarationSyntax>()
                 .FirstOrDefault(m => m.Modifiers.Any(x => x.IsKind(SyntaxKind.PublicKeyword)) &&
                                      m.Modifiers.Any(x => x.IsKind(SyntaxKind.StaticKeyword)) &&
                                      m.Body != null);
 
-            string topLevel = ExtractTopLevelStatements(tree);
+            var bindings = new Dictionary<string, string>(StringComparer.Ordinal);
+            List<StatementSyntax> statements;
+            bool isMethod;
 
             if (method != null)
             {
+                isMethod = true;
                 model.MethodClass = method.Parent is ClassDeclarationSyntax cls ? cls.Identifier.Text : "";
                 model.MethodName = method.Identifier.Text;
                 model.MethodReturnType = method.ReturnType.ToString();
-                model.MethodBody = method.Body.ToString();
+                model.MethodBody = method.Body!.ToString();
+
                 foreach (ParameterSyntax p in method.ParameterList.Parameters)
                     model.MethodParameters.Add(p.Identifier.Text);
-            }
 
-            // ---- 3. The graph body. The shipped .dyn must be a standard Dynamo graph:
-            //         the CodeBlock contains the script's own expressions, NOT a call to a
-            //         method that only exists in a Paracore-exported ZeroTouch DLL. A method
-            //         is inlined here; top-level statements are used as-is.
-            string body;
-            if (method != null)
-            {
-                body = InlineMethod(method, model);
-            }
-            else if (!string.IsNullOrWhiteSpace(topLevel))
-            {
-                body = topLevel;
+                if (model.MethodParameters.Count != model.Params.Count)
+                    throw new InvalidOperationException(
+                        "'" + scriptName + "' cannot be exported as a Dynamo graph: method '" +
+                        method.Identifier.Text + "' takes " + model.MethodParameters.Count +
+                        " argument(s) but Params declares " + model.Params.Count +
+                        ". Give the method one parameter per Params property, in the same order.");
+
+                for (int i = 0; i < model.MethodParameters.Count; i++)
+                    bindings[model.MethodParameters[i]] = model.Params[i].Name;
+
+                statements = method.Body!.Statements.ToList();
             }
             else
             {
-                throw new InvalidOperationException(
-                    "'" + scriptName + "' cannot be exported as a Dynamo graph: it has no public " +
-                    "static method and no top-level statements for a Dynamo CodeBlock to run. " +
-                    "Give it a 'public static' method, or move the logic into top-level statements, " +
-                    "and export again.");
-            }
+                isMethod = false;
+                statements = tree.GetRoot().DescendantNodes()
+                    .OfType<GlobalStatementSyntax>()
+                    .Select(g => g.Statement)
+                    .ToList();
 
-            // ---- 4. Refuse host-bound logic. This is the case the user must be told about
-            //         clearly: the script is a Revit tool, not a pure computation.
-            foreach (string token in HostOnlyTokens)
-            {
-                if (!body.Contains(token)) continue;
-
-                // A method body may legitimately mention Doc/Revit types inside a comment.
-                string meaningful = StripComments(body);
-                if (!meaningful.Contains(token)) continue;
-
-                if (EngineOnlyTokens.Contains(token))
+                if (statements.Count == 0)
                     throw new InvalidOperationException(
-                        "'" + scriptName + "' cannot be exported as a Dynamo graph because it uses the " +
-                        "Paracore engine helper '" + token.TrimEnd('(') + "'. A graph is a native Dynamo " +
-                        "CodeBlock: it cannot call engine helpers or Revit APIs. The Methods kind refuses " +
-                        "the same token — it compiles against plain .NET only. To export a graph, author a " +
-                        "separate script whose logic is pure .NET and which declares 'public class Params'; " +
-                        "otherwise keep this script as a gallery script.");
-
-                throw new InvalidOperationException(
-                    "'" + scriptName + "' cannot be exported as a Dynamo graph because it uses the " +
-                    "host-only token '" + token.TrimEnd('(') + "'. A graph is a native Dynamo CodeBlock: " +
-                    "it cannot touch Revit or the Paracore engine. The Methods kind refuses the same token " +
-                    "— it compiles against plain .NET only. To export a graph, author a separate script " +
-                    "whose logic is pure .NET and which declares 'public class Params'; otherwise keep " +
-                    "this script as a gallery script.");
+                        "'" + scriptName + "' cannot be exported as a Dynamo graph: it has no public " +
+                        "static method and no top-level statements for a Dynamo CodeBlock to run. " +
+                        "Give it a 'public static' method, or move the logic into top-level statements, " +
+                        "and export again.");
             }
 
-            // ---- 5. Rewrite the body so it reads the Dynamo inputs directly.
-            //         'p.MaxLengthMm' -> 'maxLengthMm', and 'Params p = new();' disappears.
-            string code = RewriteBody(body, model);
-            code = code.Replace("Params p = new();", "")
-                        .Replace("Params p = new Params();", "")
-                        .Replace("Params p = new();", "")
-                        .Replace("var p = new Params();", "");
+            CheckHostOnlyTokens(scriptName, statements);
 
-            // Drop the now-empty leading lines the removals left behind.
-            var kept = new List<string>();
-            foreach (string line in code.Replace("\r\n", "\n").Split('\n'))
-            {
-                string t = StripTypeKeyword(line.Trim());
-                if (t.Length == 0) continue;
-                kept.Add(t);
-            }
-            code = string.Join("\n", kept);
+            var emitter = new GraphBodyEmitter(model, bindings, isMethod);
+            emitter.Emit(statements);
 
-            if (code.Length == 0)
-                throw new InvalidOperationException(
-                    "'" + scriptName + "' cannot be exported as a Dynamo graph: nothing is left to run once the " +
-                    "parameter plumbing is removed.");
-
-            model.Code = code;
-            AnalyzeCode(code, model);
+            model.Code = emitter.Code;
+            model.CodeInputs.AddRange(emitter.Inputs);
+            model.CodeOutputs.AddRange(emitter.Outputs);
             return model;
         }
 
@@ -234,13 +203,10 @@ namespace CoreScript.Engine.Core
                     .Select(t => t.ToString())
                     .Aggregate("", (a, b) => a + b);
 
-                // Same rule as the Gallery's parameter descriptions: <summary> when present,
-                // otherwise a one-line /// comment. Read the member's OWN trivia so a comment
-                // directly above a property becomes that graph input's label.
                 string summary = Parsers.XmlDocParser.ExtractDescription(member.GetLeadingTrivia());
 
                 string unit = "";
-                int u = trivia.IndexOf("[Unit(\"");
+                int u = trivia.IndexOf("[Unit(\"", StringComparison.Ordinal);
                 if (u >= 0)
                 {
                     int q1 = trivia.IndexOf('"', u) + 1;
@@ -257,7 +223,6 @@ namespace CoreScript.Engine.Core
                     string type = prop.Type.ToString();
                     string name = prop.Identifier.Text;
 
-                    // [Unit("mm")] is an attribute on the property, not leading trivia.
                     string attributeUnit = "";
                     foreach (AttributeListSyntax list in prop.AttributeLists)
                     {
@@ -268,298 +233,512 @@ namespace CoreScript.Engine.Core
                             foreach (AttributeArgumentSyntax arg in attr.ArgumentList.Arguments)
                             {
                                 string text = arg.ToString().Trim();
-                                if (text.Length >= 2 && text.StartsWith("\"") && text.EndsWith("\""))
+                                if (text.Length >= 2 && text.StartsWith("\"", StringComparison.Ordinal) &&
+                                    text.EndsWith("\"", StringComparison.Ordinal))
                                     attributeUnit = text.Substring(1, text.Length - 2);
                             }
                         }
                     }
+
                     string effectiveUnit = !string.IsNullOrWhiteSpace(attributeUnit)
                         ? attributeUnit
                         : (!string.IsNullOrWhiteSpace(unit) ? unit : pendingUnit);
 
-                    var p = new GraphScriptModel.Param
+                    model.Params.Add(new GraphScriptModel.Param
                     {
                         Name = name,
                         Type = type,
                         Summary = string.IsNullOrWhiteSpace(summary) ? pendingSummary : summary,
-                        Unit = effectiveUnit
-                    };
+                        Unit = effectiveUnit,
+                        Default = prop.Initializer?.Value.ToString().Trim() ?? ""
+                    });
 
-                    if (prop.Initializer != null)
-                    {
-                        string init = prop.Initializer.Value.ToString().Trim();
-                        p.Default = init;
-                    }
-
-                    model.Params.Add(p);
                     pendingSummary = "";
                     pendingUnit = "";
                     continue;
                 }
 
-                // A comment on a non-property member still carries to the next property.
                 if (!string.IsNullOrWhiteSpace(summary)) pendingSummary = summary;
                 if (!string.IsNullOrWhiteSpace(unit)) pendingUnit = unit;
             }
         }
 
-        /// <summary>
-        /// Collects the top-level statements of a script — the code before any type declaration.
-        /// This is the body a gallery tool actually runs.
-        /// </summary>
-        private static string ExtractTopLevelStatements(SyntaxTree tree)
+        private static void CheckHostOnlyTokens(string scriptName, IEnumerable<StatementSyntax> statements)
         {
-            // Same approach as ScriptParser: DescendantNodes().OfType<GlobalStatementSyntax>().
-            // Each GlobalStatementSyntax wraps the actual statement in its .Statement property.
-            var lines = new List<string>();
-            foreach (GlobalStatementSyntax global in tree.GetRoot().DescendantNodes().OfType<GlobalStatementSyntax>())
+            foreach (IdentifierNameSyntax id in statements.SelectMany(s => s.DescendantNodesAndSelf())
+                .OfType<IdentifierNameSyntax>())
             {
-                if (global.Statement != null)
-                    lines.Add(global.Statement.ToString());
-            }
-            return string.Join("\n", lines).Trim();
-        }
+                string name = id.Identifier.Text;
+                if (!HostOnlyIdentifiers.Contains(name)) continue;
 
-        /// <summary>
-        /// Inline a public static method into CodeBlock statements. Its parameters bind to
-        /// the script's Params properties by position, and 'return' becomes 'result = ...'.
-        /// No method call survives — the emitted graph needs no Paracore assembly at runtime.
-        /// </summary>
-        private static string InlineMethod(MethodDeclarationSyntax method, GraphScriptModel model)
-        {
-            if (model.Params.Count == 0)
+                string owner = EngineOnlyIdentifiers.Contains(name) ? "Paracore engine helper" : "host-only token";
                 throw new InvalidOperationException(
-                    "'" + model.ScriptName + "' cannot be exported as a Dynamo graph: method '" +
-                    model.MethodName + "' has no Params properties to take its arguments.");
-
-            var ps = method.ParameterList.Parameters;
-            if (ps.Count != model.Params.Count)
-                throw new InvalidOperationException(
-                    "'" + model.ScriptName + "' cannot be exported as a Dynamo graph: method '" +
-                    model.MethodName + "' takes " + ps.Count + " argument(s) but Params declares " +
-                    model.Params.Count + ". Give the method one parameter per Params property, " +
-                    "in the same order, and export again.");
-
-            var bindings = new Dictionary<string, string>(StringComparer.Ordinal);
-            for (int i = 0; i < ps.Count; i++)
-                bindings[ps[i].Identifier.Text] = model.Params[i].Name;
-
-            var lines = new List<string>();
-            int returnCount = 0;
-            foreach (StatementSyntax stmt in method.Body.Statements)
-            {
-                if (stmt is ReturnStatementSyntax ret)
-                {
-                    if (ret.Expression == null)
-                        throw new InvalidOperationException(
-                            "'" + model.ScriptName + "' cannot be exported as a Dynamo graph: method '" +
-                            model.MethodName + "' has a bare 'return' with no value, so the graph " +
-                            "would have nothing to Watch.");
-                    if (++returnCount > 1)
-                        throw new InvalidOperationException(
-                            "'" + model.ScriptName + "' cannot be exported as a Dynamo graph: method '" +
-                            model.MethodName + "' has more than one 'return'. Use a single return " +
-                            "expression so the graph has one deterministic output.");
-                    lines.Add("result = " + Bind(ret.Expression.ToString(), bindings) + ";");
-                    continue;
-                }
-
-                lines.Add(StripTypeKeyword(Bind(stmt.ToString(), bindings)));
+                    "'" + scriptName + "' line " + Line(id) + ": cannot export as a Dynamo graph because it uses the " +
+                    owner + " '" + name + "'. A Graph CodeBlock is pure Dynamo and cannot call Revit or " +
+                    "the Paracore engine. Use a native Dynamo node in Dynamo, or keep this script as a gallery tool.");
             }
-
-            if (returnCount == 0)
-                throw new InvalidOperationException(
-                    "'" + model.ScriptName + "' cannot be exported as a Dynamo graph: method '" +
-                    model.MethodName + "' does not return a value. Add a 'return <expression>;' " +
-                    "so the graph has an output to Watch.");
-
-            return string.Join("\n", lines);
         }
 
-        /// <summary>Bind method parameter identifiers to Params names on word boundaries.</summary>
-        private static string Bind(string text, Dictionary<string, string> bindings)
-        {
-            foreach (var kv in bindings)
-                text = Regex.Replace(text, @"\b" + Regex.Escape(kv.Key) + @"\b", kv.Value);
-            return text;
-        }
-
-        /// <summary>Strip a leading C# type so DesignScript sees a plain assignment.</summary>
-        private static string StripTypeKeyword(string line)
-        {
-            foreach (string type in new[] { "double", "int", "long", "float", "decimal", "bool", "string", "var" })
-            {
-                string prefix = type + " ";
-                if (!line.StartsWith(prefix, StringComparison.Ordinal)) continue;
-                string rest = line.Substring(prefix.Length);
-                int eq = rest.IndexOf('=');
-                if (eq > 0 && rest.Substring(0, eq).Trim().All(char.IsLetterOrDigit))
-                    return rest;
-            }
-            return line;
-        }
-
-        /// <summary>Removes // and /* */ comments so token checks do not trip on prose.</summary>
-        private static string StripComments(string source)
-        {
-            var sb = new StringBuilder();
-            bool inBlock = false;
-            bool inLine = false;
-            bool inString = false;
-            bool inChar = false;
-
-            for (int i = 0; i < source.Length; i++)
-            {
-                char ch = source[i];
-                char next = i + 1 < source.Length ? source[i + 1] : '\0';
-
-                if (inBlock)
-                {
-                    if (ch == '*' && next == '/') { inBlock = false; i++; }
-                    continue;
-                }
-                if (inLine)
-                {
-                    if (ch == '\n') { inLine = false; sb.Append(ch); }
-                    continue;
-                }
-                if (inString)
-                {
-                    sb.Append(ch);
-                    if (ch == '\\' && i + 1 < source.Length) { sb.Append(source[i + 1]); i++; }
-                    else if (ch == '"') inString = false;
-                    continue;
-                }
-                if (inChar)
-                {
-                    sb.Append(ch);
-                    if (ch == '\\' && i + 1 < source.Length) { sb.Append(source[i + 1]); i++; }
-                    else if (ch == '\'') inChar = false;
-                    continue;
-                }
-
-                if (ch == '/' && next == '/') { inLine = true; i++; continue; }
-                if (ch == '/' && next == '*') { inBlock = true; i++; continue; }
-                if (ch == '"') { inString = true; sb.Append(ch); continue; }
-                if (ch == '\'') { inChar = true; sb.Append(ch); continue; }
-
-                sb.Append(ch);
-            }
-            return sb.ToString();
-        }
+        private static int Line(SyntaxNode node) =>
+            node.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
 
         /// <summary>
-        /// Rewrites the script body so the Dynamo CodeBlock reads the inputs directly:
-        /// 'p.MaxLengthMm' becomes 'maxLengthMm', and a 'p.' prefix is dropped entirely.
+        /// Converts a validated statement list into DesignScript statements while deriving the
+        /// first-read inputs and ordered outputs. No token scanning is used anywhere in this class.
         /// </summary>
-        private static string RewriteBody(string body, GraphScriptModel model)
+        private sealed class GraphBodyEmitter
         {
-            string code = body;
+            private readonly GraphScriptModel _model;
+            private readonly Dictionary<string, string> _bindings;
+            private readonly bool _isMethod;
+            private readonly HashSet<string> _paramNames;
+            private readonly HashSet<string> _assigned = new(StringComparer.Ordinal);
+            private readonly HashSet<string> _inputSet = new(StringComparer.Ordinal);
+            private readonly List<string> _inputs = new List<string>();
+            private readonly List<string> _outputs = new List<string>();
+            private readonly List<string> _lines = new List<string>();
+            private int _returnCount;
 
-            foreach (GraphScriptModel.Param p in model.Params)
+            public GraphBodyEmitter(GraphScriptModel model, Dictionary<string, string> bindings, bool isMethod)
             {
-                code = code.Replace("p." + p.Name, p.Name);
-                code = code.Replace("params." + p.Name, p.Name);
+                _model = model;
+                _bindings = bindings;
+                _isMethod = isMethod;
+                _paramNames = new HashSet<string>(model.Params.Select(p => p.Name), StringComparer.Ordinal);
             }
 
-            // A bare 'p.' reference that we could not resolve means the script reads a field
-            // that is not in Params. That is a graph-blocking ambiguity.
-            if (code.Contains("p.") || code.Contains("params."))
+            public IReadOnlyList<string> Inputs => _inputs;
+            public IReadOnlyList<string> Outputs => _outputs;
+            public string Code => string.Join("\n", _lines);
+
+            public void Emit(IEnumerable<StatementSyntax> statements)
             {
-                string leftover = code.Contains("p.") ? "p." : "params.";
-                throw new InvalidOperationException(
-                    "'" + model.ScriptName + "' cannot be exported as a Dynamo graph: its logic reads '" +
-                    leftover + "<field>', which is not declared in the Params class. Every value the " +
-                    "graph supplies must be a public auto-property of 'public class Params'.");
-            }
-
-            return code;
-        }
-
-        /// <summary>
-        /// Determines the CodeBlock's inputs (first-read order — this is how Dynamo binds
-        /// CodeBlock ports) and its outputs (the assigned names, in order).
-        /// </summary>
-        private static void AnalyzeCode(string code, GraphScriptModel model)
-        {
-            var expected = new List<string>();
-            var assigned = new List<string>();
-            var outputs = new List<string>();
-            string[] builtins = { "Math", "Ceiling", "Floor", "Abs", "Sqrt", "Min", "Max", "Pow", "Round", "Truncate", "Double", "Int", "String", "Boolean" };
-
-            foreach (string raw in code.Split('\n'))
-            {
-                string line = raw.Trim();
-                if (line.Length == 0 || line.StartsWith("//")) continue;
-
-                int eq = line.IndexOf('=');
-                if (eq < 0)
+                foreach (StatementSyntax statement in statements)
                 {
-                    // A call statement like 'DoThing(a, b);' — its arguments are inputs.
-                    foreach (string token in Tokens(line))
+                    switch (statement)
                     {
-                        if (Array.IndexOf(builtins, token) >= 0) continue;
-                        if (assigned.Contains(token)) continue;
-                        if (IsDeclaredLocal(model, token)) continue;
-                        if (!expected.Contains(token)) expected.Add(token);
+                        case LocalDeclarationStatementSyntax local when IsParamsInstantiation(local):
+                            continue;
+
+                        case LocalDeclarationStatementSyntax local:
+                            EmitLocal(local);
+                            break;
+
+                        case ExpressionStatementSyntax expression when
+                            expression.Expression is AssignmentExpressionSyntax assignment &&
+                            assignment.IsKind(SyntaxKind.SimpleAssignmentExpression):
+                            EmitAssignment(assignment);
+                            break;
+
+                        case ReturnStatementSyntax ret when _isMethod:
+                            EmitReturn(ret);
+                            break;
+
+                        case IfStatementSyntax:
+                            Fail(statement, "C# 'if' cannot run in a Dynamo CodeBlock. " +
+                                "Use an inline conditional: condition ? a : b.");
+                            break;
+
+                        case ForStatementSyntax:
+                        case ForEachStatementSyntax:
+                        case WhileStatementSyntax:
+                        case DoStatementSyntax:
+                            Fail(statement, "Loops cannot run in a Dynamo CodeBlock. " +
+                                "Keep the logic as assignments and do iteration with Dynamo nodes.");
+                            break;
+
+                        case SwitchStatementSyntax:
+                            Fail(statement, "'switch' cannot run in a Dynamo CodeBlock. " +
+                                "Use an inline conditional with Params inputs.");
+                            break;
+
+                        case TryStatementSyntax:
+                        case UsingStatementSyntax:
+                        case LockStatementSyntax:
+                        case FixedStatementSyntax:
+                        case UnsafeStatementSyntax:
+                            Fail(statement, "This C# statement cannot run in a Dynamo CodeBlock. " +
+                                "Use plain assignments with scalar values.");
+                            break;
+
+                        case ReturnStatementSyntax:
+                            Fail(statement, "'return' is only valid inside an exported public static method.");
+                            break;
+
+                        default:
+                            Fail(statement, "only initialized declarations and simple assignments are " +
+                                "supported in a Dynamo Graph. Use 'name = expression;' with scalar values.");
+                            break;
                     }
-                    continue;
                 }
 
-                string lhs = line.Substring(0, eq).Trim();
-                int k = 0;
-                while (k < lhs.Length && (char.IsLetterOrDigit(lhs[k]) || lhs[k] == '_')) k++;
-                if (k > 0)
+                if (_isMethod && _returnCount == 0)
+                    throw new InvalidOperationException(
+                        "'" + _model.ScriptName + "' cannot be exported as a Dynamo graph: method '" +
+                        _model.MethodName + "' does not return a value. Add one 'return <expression>;' " +
+                        "so the graph has an output to Watch.");
+
+                foreach (GraphScriptModel.Param p in _model.Params)
                 {
-                    string name = lhs.Substring(0, k);
-                    if (!assigned.Contains(name)) assigned.Add(name);
-                    if (!outputs.Contains(name)) outputs.Add(name);
+                    if (_inputSet.Contains(p.Name)) continue;
+                    throw new InvalidOperationException(
+                        "'" + _model.ScriptName + "' cannot be exported as a Dynamo graph: Param '" +
+                        p.Name + "' is declared but never read. Remove it from Params or use it in the logic.");
                 }
 
-                foreach (string token in Tokens(line.Substring(eq + 1)))
+                if (_inputs.Count == 0)
+                    throw new InvalidOperationException(
+                        "'" + _model.ScriptName + "' cannot be exported as a Dynamo graph: its logic reads no " +
+                        "Params values, so the graph would have nothing to supply.");
+            }
+
+            private void EmitLocal(LocalDeclarationStatementSyntax local)
+            {
+                if (local.Declaration.Variables.Count != 1)
+                    Fail(local, "declare one variable per statement in a Dynamo Graph.");
+
+                VariableDeclaratorSyntax variable = local.Declaration.Variables[0];
+                if (variable.Initializer == null)
+                    Fail(local, "'" + variable.Identifier.Text + "' is a bare declaration. " +
+                        "Give it a value in the declaration, for example 'double x = 0;'.");
+
+                string type = local.Declaration.Type.ToString();
+                if (!SupportedDeclarationTypes.Contains(type))
+                    Fail(local, "declaration type '" + type + "' cannot run in a Dynamo CodeBlock. " +
+                        "Use double, int, bool, string, object or var.");
+
+                string name = variable.Identifier.Text;
+                RejectInputAssignment(local, name);
+
+                ExpressionSyntax value = variable.Initializer!.Value;
+                ValidateExpression(value);
+                CollectIdentifiers(value);
+                MarkAssigned(name);
+
+                _lines.Add(name + " = " + Render(value) + ";");
+            }
+
+            private void EmitAssignment(AssignmentExpressionSyntax assignment)
+            {
+                if (assignment.Left is not IdentifierNameSyntax left)
                 {
-                    if (Array.IndexOf(builtins, token) >= 0) continue;
-                    if (assigned.Contains(token)) continue;
-                    if (IsDeclaredLocal(model, token)) continue;
-                    if (!expected.Contains(token)) expected.Add(token);
+                    Fail(assignment, "the left side of an assignment must be a simple variable name.");
+                    return;
+                }
+
+                string name = left.Identifier.Text;
+                RejectInputAssignment(assignment, name);
+
+                ExpressionSyntax value = assignment.Right;
+                ValidateExpression(value);
+                CollectIdentifiers(value);
+                MarkAssigned(name);
+
+                _lines.Add(name + " = " + Render(value) + ";");
+            }
+
+            private void EmitReturn(ReturnStatementSyntax ret)
+            {
+                if (ret.Expression == null)
+                    Fail(ret, "a bare 'return' has no value for the graph to Watch.");
+                if (++_returnCount > 1)
+                    Fail(ret, "use a single 'return <expression>;' so the graph has one deterministic result.");
+
+                ExpressionSyntax value = ret.Expression!;
+                ValidateExpression(value);
+                CollectIdentifiers(value);
+                MarkAssigned("result");
+
+                _lines.Add("result = " + Render(value) + ";");
+            }
+
+            private void RejectInputAssignment(SyntaxNode node, string name)
+            {
+                if (_paramNames.Contains(name))
+                    Fail(node, "'" + name + "' is a Params input and cannot be assigned. " +
+                        "Assign the value to a new local name.");
+            }
+
+            private void MarkAssigned(string name)
+            {
+                _assigned.Add(name);
+                if (!_outputs.Contains(name)) _outputs.Add(name);
+            }
+
+            private string MapIdentifier(string name) =>
+                _bindings.TryGetValue(name, out string? mapped) ? mapped : name;
+
+            private void ValidateExpression(ExpressionSyntax expression)
+            {
+                switch (expression)
+                {
+                    case LiteralExpressionSyntax:
+                        return;
+
+                    case IdentifierNameSyntax id:
+                        ValidateIdentifier(id);
+                        return;
+
+                    case ParenthesizedExpressionSyntax parenthesized:
+                        ValidateExpression(parenthesized.Expression);
+                        return;
+
+                    case ConditionalExpressionSyntax conditional:
+                        ValidateExpression(conditional.Condition);
+                        ValidateExpression(conditional.WhenTrue);
+                        ValidateExpression(conditional.WhenFalse);
+                        return;
+
+                    case BinaryExpressionSyntax binary:
+                        if (!IsAllowedBinary(binary.Kind()))
+                            Fail(binary, "operator '" + binary.OperatorToken.Text + "' cannot run in a Dynamo CodeBlock.");
+                        ValidateExpression(binary.Left);
+                        ValidateExpression(binary.Right);
+                        return;
+
+                    case PrefixUnaryExpressionSyntax unary:
+                        if (!unary.IsKind(SyntaxKind.UnaryMinusExpression) &&
+                            !unary.IsKind(SyntaxKind.UnaryPlusExpression) &&
+                            !unary.IsKind(SyntaxKind.LogicalNotExpression))
+                            Fail(unary, "operator '" + unary.OperatorToken.Text + "' cannot run in a Dynamo CodeBlock.");
+                        ValidateExpression(unary.Operand);
+                        return;
+
+                    case MemberAccessExpressionSyntax member:
+                        ValidateMemberAccess(member);
+                        return;
+
+                    case InvocationExpressionSyntax invocation:
+                        ValidateInvocation(invocation);
+                        return;
+
+                    case CastExpressionSyntax:
+                        Fail(expression, "C# casts cannot run in a Dynamo CodeBlock. " +
+                            "Use Math.Floor, Math.Ceiling or Math.Round, or keep the value as double.");
+                        return;
+
+                    case InterpolatedStringExpressionSyntax:
+                        Fail(expression, "string interpolation cannot run in a Dynamo CodeBlock. " +
+                            "Put the pieces in string Params inputs and join them with '+'.");
+                        return;
+
+                    case ObjectCreationExpressionSyntax:
+                    case ImplicitObjectCreationExpressionSyntax:
+                        Fail(expression, "object creation cannot run in a Dynamo CodeBlock. " +
+                            "Use scalar values supplied by Params inputs.");
+                        return;
+
+                    case ElementAccessExpressionSyntax:
+                        Fail(expression, "indexed access cannot run in a Dynamo CodeBlock. " +
+                            "Supply individual scalar values through Params inputs.");
+                        return;
+
+                    case LambdaExpressionSyntax:
+                    case AnonymousMethodExpressionSyntax:
+                        Fail(expression, "lambdas and anonymous methods cannot run in a Dynamo CodeBlock.");
+                        return;
+
+                    default:
+                        Fail(expression, "expression '" + expression.ToString() + "' is not supported in a Dynamo CodeBlock. " +
+                            "Use assignments with literals, Params values, '?:', comparisons and Math.* calls.");
+                        return;
                 }
             }
 
-            foreach (GraphScriptModel.Param p in model.Params)
-                if (!expected.Contains(p.Name)) expected.Insert(0, p.Name);
+            private void ValidateIdentifier(IdentifierNameSyntax id)
+            {
+                string name = id.Identifier.Text;
+                if (BuiltinIdentifiers.Contains(name)) return;
 
-            model.CodeInputs.AddRange(expected);
-            model.CodeOutputs.AddRange(outputs);
+                string mapped = MapIdentifier(name);
+                if (_paramNames.Contains(mapped) || _assigned.Contains(mapped)) return;
+
+                Fail(id, "'" + name + "' is not declared. Add it to Params or assign it before use.");
+            }
+
+            private void ValidateMemberAccess(MemberAccessExpressionSyntax member)
+            {
+                if (TryParamMember(member, out _)) return;
+                if (IsMathMember(member)) return;
+
+                Fail(member, "member access '" + member + "' cannot run in a Dynamo CodeBlock. " +
+                    "Use a Params value or a Math.* function.");
+            }
+
+            private void ValidateInvocation(InvocationExpressionSyntax invocation)
+            {
+                if (invocation.Expression is MemberAccessExpressionSyntax member && IsMathCall(member))
+                {
+                    string methodName = member.Name.Identifier.Text;
+                    int expected = MathCallArity[methodName];
+                    if (invocation.ArgumentList.Arguments.Count != expected)
+                        Fail(invocation, "Math." + methodName + " expects " + expected + " argument(s).");
+                    foreach (ArgumentSyntax argument in invocation.ArgumentList.Arguments)
+                        ValidateExpression(argument.Expression);
+                    return;
+                }
+
+                Fail(invocation, "call '" + invocation + "' cannot run in a Dynamo CodeBlock. " +
+                    "Only whitelisted Math.* functions are supported.");
+            }
+
+            private void CollectIdentifiers(ExpressionSyntax expression)
+            {
+                switch (expression)
+                {
+                    case LiteralExpressionSyntax:
+                        return;
+
+                    case IdentifierNameSyntax id:
+                        CollectIdentifier(id.Identifier.Text);
+                        return;
+
+                    case ParenthesizedExpressionSyntax parenthesized:
+                        CollectIdentifiers(parenthesized.Expression);
+                        return;
+
+                    case ConditionalExpressionSyntax conditional:
+                        CollectIdentifiers(conditional.Condition);
+                        CollectIdentifiers(conditional.WhenTrue);
+                        CollectIdentifiers(conditional.WhenFalse);
+                        return;
+
+                    case BinaryExpressionSyntax binary:
+                        CollectIdentifiers(binary.Left);
+                        CollectIdentifiers(binary.Right);
+                        return;
+
+                    case PrefixUnaryExpressionSyntax unary:
+                        CollectIdentifiers(unary.Operand);
+                        return;
+
+                    case MemberAccessExpressionSyntax member:
+                        if (TryParamMember(member, out string? name)) AddInput(name!);
+                        return;
+
+                    case InvocationExpressionSyntax invocation:
+                        foreach (ArgumentSyntax argument in invocation.ArgumentList.Arguments)
+                            CollectIdentifiers(argument.Expression);
+                        return;
+                }
+            }
+
+            private void CollectIdentifier(string rawName)
+            {
+                if (BuiltinIdentifiers.Contains(rawName)) return;
+
+                string name = MapIdentifier(rawName);
+                if (!_paramNames.Contains(name) || _assigned.Contains(name)) return;
+                AddInput(name);
+            }
+
+            private void AddInput(string name)
+            {
+                if (_inputSet.Add(name)) _inputs.Add(name);
+            }
+
+            private bool TryParamMember(MemberAccessExpressionSyntax member, out string? name)
+            {
+                name = null;
+                if (member.Expression is not IdentifierNameSyntax owner) return false;
+                if (!owner.Identifier.Text.Equals("p", StringComparison.Ordinal) &&
+                    !owner.Identifier.Text.Equals("params", StringComparison.Ordinal)) return false;
+
+                string memberName = member.Name.Identifier.Text;
+                if (!_paramNames.Contains(memberName)) return false;
+
+                name = memberName;
+                return true;
+            }
+
+            private static bool IsMathMember(MemberAccessExpressionSyntax member) =>
+                member.Expression is IdentifierNameSyntax owner &&
+                owner.Identifier.Text.Equals("Math", StringComparison.Ordinal) &&
+                (MathCallArity.ContainsKey(member.Name.Identifier.Text) ||
+                 member.Name.Identifier.Text.Equals("PI", StringComparison.Ordinal) ||
+                 member.Name.Identifier.Text.Equals("E", StringComparison.Ordinal));
+
+            private static bool IsMathCall(MemberAccessExpressionSyntax member) =>
+                member.Expression is IdentifierNameSyntax owner &&
+                owner.Identifier.Text.Equals("Math", StringComparison.Ordinal) &&
+                MathCallArity.ContainsKey(member.Name.Identifier.Text);
+
+            private static bool IsAllowedBinary(SyntaxKind kind) =>
+                kind == SyntaxKind.AddExpression ||
+                kind == SyntaxKind.SubtractExpression ||
+                kind == SyntaxKind.MultiplyExpression ||
+                kind == SyntaxKind.DivideExpression ||
+                kind == SyntaxKind.ModuloExpression ||
+                kind == SyntaxKind.LessThanExpression ||
+                kind == SyntaxKind.GreaterThanExpression ||
+                kind == SyntaxKind.LessThanOrEqualExpression ||
+                kind == SyntaxKind.GreaterThanOrEqualExpression ||
+                kind == SyntaxKind.EqualsExpression ||
+                kind == SyntaxKind.NotEqualsExpression ||
+                kind == SyntaxKind.LogicalAndExpression ||
+                kind == SyntaxKind.LogicalOrExpression;
+
+            private static bool IsParamsInstantiation(LocalDeclarationStatementSyntax local)
+            {
+                if (local.Declaration.Variables.Count != 1) return false;
+                VariableDeclaratorSyntax variable = local.Declaration.Variables[0];
+                if (variable.Initializer == null) return false;
+
+                string type = local.Declaration.Type.ToString();
+                if (type.Equals("Params", StringComparison.Ordinal) &&
+                    variable.Initializer.Value is ImplicitObjectCreationExpressionSyntax)
+                    return true;
+
+                return type.Equals("var", StringComparison.Ordinal) &&
+                       variable.Initializer.Value is ObjectCreationExpressionSyntax created &&
+                       created.Type.ToString().Equals("Params", StringComparison.Ordinal);
+            }
+
+            private string Render(ExpressionSyntax expression)
+            {
+                var rewriter = new GraphSyntaxRewriter(_bindings);
+                return rewriter.Visit(expression)!.ToString();
+            }
+
+            private void Fail(SyntaxNode node, string message) =>
+                throw new InvalidOperationException(
+                    "'" + _model.ScriptName + "' line " + Line(node) + ": " + message);
         }
 
-        /// <summary>A name is a local when it is a Params property or an assigned variable.</summary>
-        private static bool IsDeclaredLocal(GraphScriptModel model, string token) =>
-            model.Params.Any(p => p.Name == token);
-
-        /// <summary>Splits a line into identifier tokens.</summary>
-        private static IEnumerable<string> Tokens(string text)
+        /// <summary>
+        /// Rewrites only the syntax that DesignScript cannot spell: p.Param -> Param and
+        /// method-parameter names -> Params names. Literals are never touched.
+        /// </summary>
+        private sealed class GraphSyntaxRewriter : CSharpSyntaxRewriter
         {
-            var sb = new StringBuilder();
-            bool inToken = false;
-            foreach (char ch in text)
+            private readonly Dictionary<string, string> _bindings;
+
+            public GraphSyntaxRewriter(Dictionary<string, string> bindings)
             {
-                if (!inToken && (char.IsLetter(ch) || ch == '_'))
-                {
-                    sb.Append(ch);
-                    inToken = true;
-                }
-                else if (inToken && (char.IsLetterOrDigit(ch) || ch == '_'))
-                {
-                    sb.Append(ch);
-                }
-                else if (inToken)
-                {
-                    yield return sb.ToString();
-                    sb.Length = 0;
-                    inToken = false;
-                }
+                _bindings = bindings;
             }
-            if (inToken) yield return sb.ToString();
+
+            public override SyntaxNode? VisitIdentifierName(IdentifierNameSyntax node)
+            {
+                if (_bindings.TryGetValue(node.Identifier.Text, out string? mapped))
+                {
+                    return node.WithIdentifier(SyntaxFactory.Identifier(
+                        node.Identifier.LeadingTrivia, mapped, node.Identifier.TrailingTrivia));
+                }
+                return base.VisitIdentifierName(node);
+            }
+
+            public override SyntaxNode? VisitMemberAccessExpression(MemberAccessExpressionSyntax node)
+            {
+                if (node.Expression is IdentifierNameSyntax owner &&
+                    (owner.Identifier.Text.Equals("p", StringComparison.Ordinal) ||
+                     owner.Identifier.Text.Equals("params", StringComparison.Ordinal)))
+                {
+                    return SyntaxFactory.IdentifierName(node.Name.Identifier.Text)
+                        .WithTriviaFrom(node);
+                }
+                return base.VisitMemberAccessExpression(node);
+            }
         }
     }
 }

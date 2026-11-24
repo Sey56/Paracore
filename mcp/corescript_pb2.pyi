@@ -472,6 +472,44 @@ class GetBulkMetadataResponse(_message.Message):
     project_metadata: _containers.RepeatedCompositeFieldContainer[ScriptMetadataResponse]
     def __init__(self, project_metadata: _Optional[_Iterable[_Union[ScriptMetadataResponse, _Mapping]]] = ...) -> None: ...
 
+class BuildDynamoExportRequest(_message.Message):
+    __slots__ = ("export_kind", "script_file", "params_file", "class_prefix", "node_class_name", "assembly_name", "package_name", "graph_name", "output_folder", "dynamo_version", "write_files", "overwrite_existing")
+    EXPORT_KIND_FIELD_NUMBER: _ClassVar[int]
+    SCRIPT_FILE_FIELD_NUMBER: _ClassVar[int]
+    PARAMS_FILE_FIELD_NUMBER: _ClassVar[int]
+    CLASS_PREFIX_FIELD_NUMBER: _ClassVar[int]
+    NODE_CLASS_NAME_FIELD_NUMBER: _ClassVar[int]
+    ASSEMBLY_NAME_FIELD_NUMBER: _ClassVar[int]
+    PACKAGE_NAME_FIELD_NUMBER: _ClassVar[int]
+    GRAPH_NAME_FIELD_NUMBER: _ClassVar[int]
+    OUTPUT_FOLDER_FIELD_NUMBER: _ClassVar[int]
+    DYNAMO_VERSION_FIELD_NUMBER: _ClassVar[int]
+    WRITE_FILES_FIELD_NUMBER: _ClassVar[int]
+    OVERWRITE_EXISTING_FIELD_NUMBER: _ClassVar[int]
+    export_kind: str
+    script_file: str
+    params_file: str
+    class_prefix: str
+    node_class_name: str
+    assembly_name: str
+    package_name: str
+    graph_name: str
+    output_folder: str
+    dynamo_version: str
+    write_files: bool
+    overwrite_existing: bool
+    def __init__(self, export_kind: _Optional[str] = ..., script_file: _Optional[str] = ..., params_file: _Optional[str] = ..., class_prefix: _Optional[str] = ..., node_class_name: _Optional[str] = ..., assembly_name: _Optional[str] = ..., package_name: _Optional[str] = ..., graph_name: _Optional[str] = ..., output_folder: _Optional[str] = ..., dynamo_version: _Optional[str] = ..., write_files: bool = ..., overwrite_existing: bool = ...) -> None: ...
+
+class BuildDynamoExportResponse(_message.Message):
+    __slots__ = ("success", "error_message", "result_json")
+    SUCCESS_FIELD_NUMBER: _ClassVar[int]
+    ERROR_MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    RESULT_JSON_FIELD_NUMBER: _ClassVar[int]
+    success: bool
+    error_message: str
+    result_json: str
+    def __init__(self, success: bool = ..., error_message: _Optional[str] = ..., result_json: _Optional[str] = ...) -> None: ...
+
 class ScriptMetadataResponse(_message.Message):
     __slots__ = ("project_name", "absolute_path", "metadata", "parameters", "error_message")
     PROJECT_NAME_FIELD_NUMBER: _ClassVar[int]
