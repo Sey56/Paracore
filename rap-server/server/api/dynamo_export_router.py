@@ -19,6 +19,7 @@ class ExportDynamoRequest(BaseModel):
     classPrefix: Optional[str] = ""
     graphName: Optional[str] = ""
     dynamoVersion: Optional[str] = "3.3"
+    revitYear: Optional[str] = None
     dryRun: bool = True
     overwriteExisting: bool = False
 

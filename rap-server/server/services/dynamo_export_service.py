@@ -22,6 +22,17 @@ MARKER = "__PARACORE_DYNAMO_EXPORT_JSON__"
 # internal to Graph's script reader, not a user-facing export kind.
 SUPPORTED_KINDS = ("Methods", "Graph")
 
+# Revit hosts Dynamo, so the Revit year decides both the engine version written
+# into pkg.json and the user-data folder Dynamo actually scans for packages.
+# The folders are measured on this machine: Revit 2025 -> Dynamo 3.3 / "3.3",
+# Revit 2027 -> Dynamo 4.0 / "27.0". Revit 2026 ships Dynamo 3.4.1 (Autodesk's
+# 2026 What's New), so its data folder is "3.4"; it is not installed here.
+REVIT_TARGETS = {
+    "2025": {"dynamo_version": "3.3", "data_folder": "3.3"},
+    "2026": {"dynamo_version": "3.4", "data_folder": "3.4"},
+    "2027": {"dynamo_version": "4.0", "data_folder": "27.0"},
+}
+
 
 def _find_scripts_folder(project_path: str) -> str:
     candidates = [os.path.join(project_path, "Scripts")]
@@ -94,10 +105,34 @@ def _parse_driver_response(response: Dict[str, Any]) -> Dict[str, Any]:
     raise RuntimeError("Dynamo export helper returned no result envelope")
 
 
+def _apply_revit_target(payload: Dict[str, Any], kind: str) -> None:
+    """Resolve the Revit year chosen in the modal into engine version + output path."""
+    target = REVIT_TARGETS.get(str(payload.get("revitYear") or "").strip())
+    if not target:
+        return
+    # Graph's generated .dyn is pinned to the 3.3 workspace format for all
+    # three hosts (it opens in newer Dynamo); only Methods metadata follows
+    # the host engine version.
+    if kind == "Methods":
+        payload["dynamoVersion"] = target["dynamo_version"]
+    if not str(payload.get("outputFolder") or "").strip():
+        appdata = os.environ.get("APPDATA") or os.path.join(
+            os.path.expanduser("~"), "AppData", "Roaming")
+        root = os.path.normpath(
+            os.path.join(appdata, "Dynamo", "Dynamo Revit", target["data_folder"]))
+        # Methods must land in a folder Dynamo scans as a PACKAGE ROOT;
+        # Graph wants the conventional graphs/Paracore subfolder.
+        payload["outputFolder"] = (
+            root if kind == "Methods" else os.path.join(root, "graphs", "Paracore")
+        )
+
+
 def export_dynamo(payload: Dict[str, Any]) -> Dict[str, Any]:
     kind = str(payload.get("exportKind") or "Methods").strip()
     if kind not in SUPPORTED_KINDS:
         raise ValueError(f"Unsupported exportKind '{kind}'. Supported: {', '.join(SUPPORTED_KINDS)}")
+
+    _apply_revit_target(payload, kind)
 
     script_path = str(payload.get("scriptPath") or "").strip()
     if not script_path:

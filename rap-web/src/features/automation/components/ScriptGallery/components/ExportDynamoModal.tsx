@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { FontAwesomeIcon } from '@/components/ui/Icon';
 import { faSpinner } from '@/components/ui/iconAliases';
 import { Modal } from '@/components/common/Modal';
 import { useNotifications } from '@/hooks/useNotifications';
 import api from '@/api/axios';
+import useRevitStatus from '@/hooks/useRevitStatus';
 import { Script } from '@/types/scriptModel';
 
 interface ExportDynamoModalProps {
@@ -29,6 +30,17 @@ const KINDS = [
   { value: 'Nodes', label: 'Nodes / package', ready: false },
 ];
 
+// Dynamo lives inside Revit: the year decides which Dynamo engine and which
+// user-data folder owns packages and graphs. The backend repeats this table
+// because it resolves the real %APPDATA% path on the machine running Revit.
+const REVIT_TARGETS = [
+  { value: '2025', label: 'Revit 2025', dynamo: '3.3' },
+  { value: '2026', label: 'Revit 2026', dynamo: '3.4' },
+  { value: '2027', label: 'Revit 2027', dynamo: '4.0' },
+] as const;
+
+type RevitTarget = typeof REVIT_TARGETS[number]['value'];
+
 export const ExportDynamoModal: React.FC<ExportDynamoModalProps> = ({
   isOpen,
   onClose,
@@ -36,6 +48,7 @@ export const ExportDynamoModal: React.FC<ExportDynamoModalProps> = ({
   isRevitConnected,
 }) => {
   const { showNotification } = useNotifications();
+  const { revitStatus } = useRevitStatus();
   const [exportKind, setExportKind] = useState('Methods');
   const [dryRun, setDryRun] = useState(true);
   const [overwriteExisting, setOverwriteExisting] = useState(false);
@@ -43,7 +56,13 @@ export const ExportDynamoModal: React.FC<ExportDynamoModalProps> = ({
   const [graphName, setGraphName] = useState('');
   const [assemblyName, setAssemblyName] = useState('');
   const [packageName, setPackageName] = useState('');
-  const [dynamoVersion, setDynamoVersion] = useState('3.3');
+  // Preselect the Revit the desktop is actually connected to. Until status
+  // arrives, 2027 is the newest supported target rather than a silent 3.3.
+  const detectedYear: RevitTarget = REVIT_TARGETS.some(t => t.value === revitStatus.version)
+    ? revitStatus.version as RevitTarget
+    : '2027';
+  const [targetRevit, setTargetRevit] = useState<RevitTarget>(detectedYear);
+  useEffect(() => { setTargetRevit(detectedYear); }, [detectedYear]);
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<ExportResult | null>(null);
 
@@ -59,7 +78,8 @@ export const ExportDynamoModal: React.FC<ExportDynamoModalProps> = ({
         graphName,
         assemblyName,
         packageName,
-        dynamoVersion: dynamoVersion || '3.3',
+        revitYear: targetRevit,
+        dynamoVersion: REVIT_TARGETS.find(t => t.value === targetRevit)!.dynamo,
         dryRun,
         overwriteExisting,
       });
@@ -141,8 +161,18 @@ export const ExportDynamoModal: React.FC<ExportDynamoModalProps> = ({
             </>
           )}
           <div>
-            <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Dynamo version</label>
-            <input className={inputClass} value={dynamoVersion} onChange={e => setDynamoVersion(e.target.value)} />
+            <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Target Revit</label>
+            <select className={inputClass} value={targetRevit}
+              onChange={e => setTargetRevit(e.target.value as RevitTarget)}>
+              {REVIT_TARGETS.map(t => (
+                <option key={t.value} value={t.value}>{t.label} · Dynamo {t.dynamo}</option>
+              ))}
+            </select>
+            {revitStatus.version && (
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                Connected: Revit {revitStatus.version}
+              </p>
+            )}
           </div>
         </div>
 
