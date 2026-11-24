@@ -480,6 +480,33 @@ namespace CoreScript.Engine.Globals
         }
 
         /// <summary>
+        /// A parameter that HAS a value can still hold the wrong KIND of value. Revit's
+        /// AsDouble() answers 0 for ElementId and String parameters, which is a plausible
+        /// lie: a Level such as "Base Constraint" reads as a real numeric zero and no
+        /// name guard fires. Refuse it at the point of reading, with the correct accessor.
+        ///
+        /// Numeric storage types stay allowed: Double, and Integer (including the Yes/No
+        /// checkbox handled by GetNum). Packs keep the released contract — they probe
+        /// parameter names numerically and rely on a harmless 0 for a miss.
+        /// </summary>
+        private static void _requireNumericStorage(Parameter p, string name, string caller)
+        {
+            if (p == null || !p.HasValue) return;
+            if (p.StorageType == StorageType.Double || p.StorageType == StorageType.Integer) return;
+            if (_callerIsPackCode()) return;
+
+            string actual = p.StorageType switch
+            {
+                StorageType.ElementId => "an ElementId (a Level, Material, etc.)",
+                StorageType.String => "text (String)",
+                StorageType.None => "no value (None)",
+                _ => $"a value of type {p.StorageType}",
+            };
+            throw new InvalidOperationException(
+                $"{caller}(\"{name}\"): this parameter stores {actual}, not a number — use GetStr(\"{name}\").");
+        }
+
+        /// <summary>
         /// Is the first frame OUTSIDE this assembly in a PACK assembly?
         ///
         /// Packs are loaded into the same isolated context as the engine (see
@@ -495,7 +522,7 @@ namespace CoreScript.Engine.Globals
             try
             {
                 var engineAssembly = typeof(ElementExtensions).Assembly;
-                // Skip this method and _throwIfCategoryLacksParameter themselves.
+                // Skip this method and its direct caller; engine frames are ignored below.
                 var trace = new StackTrace(2, false);
                 foreach (var frame in trace.GetFrames())
                 {
@@ -935,6 +962,8 @@ namespace CoreScript.Engine.Globals
             var p = e.ResolveParam(name);
             if (p != null && p.HasValue)
             {
+                _requireNumericStorage(p, name, "GetNum");
+
                 // Yes/No checkbox — AsDouble() is unreliable; use AsInteger().
                 if (p.StorageType == StorageType.Integer
                     && p.Definition is InternalDefinition pIntDef
@@ -949,6 +978,8 @@ namespace CoreScript.Engine.Globals
                 var bp = e.get_Parameter(bip);
                 if (bp != null && bp.HasValue)
                 {
+                    _requireNumericStorage(bp, name, "GetNum");
+
                     // Yes/No checkbox — AsDouble() is unreliable; use AsInteger().
                     if (bp.StorageType == StorageType.Integer
                         && bp.Definition is InternalDefinition bpIntDef
