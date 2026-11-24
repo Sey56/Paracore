@@ -30,13 +30,19 @@ namespace CoreScript.Engine.Core
                 string dynamoVersion = string.IsNullOrWhiteSpace(request.DynamoVersion)
                     ? "3.3"
                     : request.DynamoVersion.Trim();
-                if (dynamoVersion != "3.3")
-                    throw new InvalidOperationException("Only Dynamo 3.3 is pinned for 4.9.0. Got: " + dynamoVersion);
+                // The .dyn workspace format we generate is 3.3 (View.Version below);
+                // 3.3-format graphs open in Dynamo 3.3, 3.4, and 4.0. The dynamoVersion
+                // here is the TARGET Dynamo engine (3.3 / 3.4 / 4.0), used for the output
+                // path, manifest, and contract — not a constraint on the workspace format.
 
+                // The service resolves the correct data folder for each Revit year
+                // (2025→3.3, 2026→3.4, 2027→27.0) and sends it as OutputFolder. The
+                // fallback here uses "3.3" because that is the only case where the
+                // version string and the folder name coincide.
                 string outRoot = string.IsNullOrWhiteSpace(request.OutputFolder)
                     ? Path.Combine(
                         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                        "Dynamo", "Dynamo Revit", dynamoVersion, "graphs", "Paracore")
+                        "Dynamo", "Dynamo Revit", "3.3", "graphs", "Paracore")
                     : Path.GetFullPath(request.OutputFolder.Trim());
                 string graphPath = Path.Combine(outRoot, graphName + ".dyn");
                 string manifestPath = Path.Combine(outRoot, graphName + ".manifest.json");
@@ -318,6 +324,7 @@ namespace CoreScript.Engine.Core
                     "\"LookX\":12.377099990844727,\"LookY\":-14.715733528137207,\"LookZ\":6.1681365966796875," +
                     "\"UpX\":0.50565505027771,\"UpY\":0.82511365413665771,\"UpZ\":0.25199323892593384},\n" +
                     "    \"ConnectorPins\": [],\n" +
+                    // The workspace format is 3.3; 3.3-format .dyn opens in Dynamo 3.3+.
                     "    \"Dynamo\": {\"ScaleFactor\":1.0,\"HasRunWithoutCrash\":false,\"IsVisibleInDynamoLibrary\":true," +
                     "\"Version\":\"3.3.0.6316\",\"RunType\":\"Manual\",\"RunPeriod\":\"1000\"},\n" +
                     "    \"NodeViews\": [" + string.Join(",\n      ", nodeViews) + "],\n" +
@@ -351,7 +358,7 @@ namespace CoreScript.Engine.Core
                     graphJson.IndexOf("\"Zoom\":", StringComparison.Ordinal) < 0 ||
                     graphJson.IndexOf("\"X\":", StringComparison.Ordinal) < 0 ||
                     graphJson.IndexOf("\"Y\":", StringComparison.Ordinal) < 0)
-                    throw new InvalidOperationException("Graph View block is missing Annotations/X/Y/Zoom; Dynamo 3.3 hangs on open.");
+                    throw new InvalidOperationException("Graph View block is missing Annotations/X/Y/Zoom; Dynamo hangs on open without these.");
                 // Every exposed input must reach the CodeBlock, and every produced value must
                 // reach a Watch. A mismatch means the graph would open with dead ends.
                 if (inputs.Count != model.Params.Count)

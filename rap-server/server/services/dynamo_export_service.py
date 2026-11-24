@@ -110,11 +110,10 @@ def _apply_revit_target(payload: Dict[str, Any], kind: str) -> None:
     target = REVIT_TARGETS.get(str(payload.get("revitYear") or "").strip())
     if not target:
         return
-    # Graph's generated .dyn is pinned to the 3.3 workspace format for all
-    # three hosts (it opens in newer Dynamo); only Methods metadata follows
-    # the host engine version.
-    if kind == "Methods":
-        payload["dynamoVersion"] = target["dynamo_version"]
+    # The target Dynamo version (3.3 / 3.4 / 4.0) goes into manifest metadata for
+    # both export kinds. The .dyn workspace format is always 3.3 (see engine); the
+    # version recorded here is the TARGET Dynamo engine, not the workspace format.
+    payload["dynamoVersion"] = target["dynamo_version"]
     if not str(payload.get("outputFolder") or "").strip():
         appdata = os.environ.get("APPDATA") or os.path.join(
             os.path.expanduser("~"), "AppData", "Roaming")
