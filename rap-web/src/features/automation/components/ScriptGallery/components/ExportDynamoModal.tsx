@@ -41,6 +41,18 @@ const REVIT_TARGETS = [
 
 type RevitTarget = typeof REVIT_TARGETS[number]['value'];
 
+// Revit reports VersionNumber as the year ("2027"), but accept a build-style
+// value too ("27.1.0.45"): the marketing year is 2027 and the major is 27.
+// A silent miss here would export every machine to the 2027 folder.
+const resolveRevitYear = (value: string): RevitTarget | null => {
+  const raw = (value || '').trim();
+  if (!raw) return null;
+  if (REVIT_TARGETS.some(t => t.value === raw)) return raw as RevitTarget;
+  const major = raw.split('.')[0];
+  const shortToYear: Record<string, RevitTarget> = { '25': '2025', '26': '2026', '27': '2027' };
+  return shortToYear[major] || null;
+};
+
 export const ExportDynamoModal: React.FC<ExportDynamoModalProps> = ({
   isOpen,
   onClose,
@@ -58,9 +70,7 @@ export const ExportDynamoModal: React.FC<ExportDynamoModalProps> = ({
   const [packageName, setPackageName] = useState('');
   // Preselect the Revit the desktop is actually connected to. Until status
   // arrives, 2027 is the newest supported target rather than a silent 3.3.
-  const detectedYear: RevitTarget = REVIT_TARGETS.some(t => t.value === revitStatus.version)
-    ? revitStatus.version as RevitTarget
-    : '2027';
+  const detectedYear: RevitTarget = resolveRevitYear(revitStatus.version) || '2027';
   const [targetRevit, setTargetRevit] = useState<RevitTarget>(detectedYear);
   useEffect(() => { setTargetRevit(detectedYear); }, [detectedYear]);
   const [running, setRunning] = useState(false);
