@@ -1013,7 +1013,7 @@ def batch_update_element_parameters(updates: list):
             "error_message": f"Unexpected error: {str(e)}"
         }
 
-def pick_object(selection_type: str, category_filter: str = None, timeout: float = 120):
+def pick_object(selection_type: str, category_filter: str = None, multi_select: bool = False, timeout: float = 120):
     """
     Calls the gRPC service to let the user pick an object in Revit.
 
@@ -1037,7 +1037,8 @@ def pick_object(selection_type: str, category_filter: str = None, timeout: float
         with get_corescript_runner_stub() as stub:
             request = corescript_pb2.PickObjectRequest(
                 selection_type=selection_type,
-                category_filter=category_filter if category_filter else ""
+                category_filter=category_filter if category_filter else "",
+                multi_select=multi_select
             )
             response = stub.PickObject(request, timeout=timeout)
             return {

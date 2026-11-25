@@ -172,7 +172,10 @@ message CategoryInfo {
 
 message PickObjectRequest {
   string selection_type = 1; 
-  string category_filter = 2; 
+  string category_filter = 2;
+  // True for [Select] on a List<T>: pick multiple elements in one Revit viewport
+  // session and return a JSON array of element ids. False keeps the single pick.
+  bool multi_select = 3;
 }
 
 message PickObjectResponse {

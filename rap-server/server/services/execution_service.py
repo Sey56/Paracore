@@ -152,9 +152,9 @@ async def run_script_logic(
         if isinstance(e, (grpc.RpcError, HTTPException)): raise e
         raise HTTPException(status_code=500, detail=str(e))
 
-async def pick_object_logic(selection_type: str, category_filter: Optional[str]):
+async def pick_object_logic(selection_type: str, category_filter: Optional[str], multi_select: bool = False):
     try:
-        return pick_object(selection_type, category_filter)
+        return pick_object(selection_type, category_filter, multi_select)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

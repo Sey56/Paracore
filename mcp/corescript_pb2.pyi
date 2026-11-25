@@ -199,12 +199,14 @@ class CategoryInfo(_message.Message):
     def __init__(self, id: _Optional[str] = ..., label: _Optional[str] = ...) -> None: ...
 
 class PickObjectRequest(_message.Message):
-    __slots__ = ("selection_type", "category_filter")
+    __slots__ = ("selection_type", "category_filter", "multi_select")
     SELECTION_TYPE_FIELD_NUMBER: _ClassVar[int]
     CATEGORY_FILTER_FIELD_NUMBER: _ClassVar[int]
+    MULTI_SELECT_FIELD_NUMBER: _ClassVar[int]
     selection_type: str
     category_filter: str
-    def __init__(self, selection_type: _Optional[str] = ..., category_filter: _Optional[str] = ...) -> None: ...
+    multi_select: bool
+    def __init__(self, selection_type: _Optional[str] = ..., category_filter: _Optional[str] = ..., multi_select: bool = ...) -> None: ...
 
 class PickObjectResponse(_message.Message):
     __slots__ = ("value", "is_success", "cancelled", "error_message")

@@ -293,8 +293,24 @@ namespace Paracore.Addin.Handlers
                         var filter = (categoryId != null || classType != null) ? new UniversalSelectionFilter(categoryId, classType) : null;
 
                         string prompt = $"Pick {request.SelectionType} {request.CategoryFilter}".Trim();
+
+                        // Multi-select comes only from [Select] on a List<T>. PickObjects keeps the
+                        // Revit cursor active until the user finishes (Esc ends it), so one round
+                        // trip returns every picked element. Element ids are returned as a JSON
+                        // array string: ParameterHydrator's List<Element> branch expects exactly
+                        // that shape. The same category/class filter as the single pick applies —
+                        // List<Wall> resolves to the Wall class, List<Element> to Element (all).
+                        if (request.MultiSelect && objType == Autodesk.Revit.UI.Selection.ObjectType.Element)
+                        {
+                            var picked = filter != null
+                                ? uidoc.Selection.PickObjects(objType, filter, prompt)
+                                : uidoc.Selection.PickObjects(objType, prompt);
+                            var ids = picked.Select(r => r.ElementId.Value.ToString()).ToList();
+                            return System.Text.Json.JsonSerializer.Serialize(ids);
+                        }
+
                         Autodesk.Revit.DB.Reference reference;
-                        
+
                         if (filter != null)
                         {
                             reference = uidoc.Selection.PickObject(objType, filter, prompt);

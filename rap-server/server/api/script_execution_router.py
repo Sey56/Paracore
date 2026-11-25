@@ -12,10 +12,11 @@ router = APIRouter()
 class PickObjectRequest(BaseModel):
     selection_type: str
     category_filter: Optional[str] = None
+    multi_select: bool = False
 
 @router.post("/api/pick-object", tags=["Script Execution"])
 async def pick_object_endpoint(request: PickObjectRequest):
-    return await execution_service.pick_object_logic(request.selection_type, request.category_filter)
+    return await execution_service.pick_object_logic(request.selection_type, request.category_filter, request.multi_select)
 
 @router.post("/run-script", tags=["Script Execution"])
 async def run_script(

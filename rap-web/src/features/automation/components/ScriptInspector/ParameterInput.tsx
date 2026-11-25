@@ -44,6 +44,9 @@ interface MultiSelectInputProps {
   isComputing?: boolean;
   disabled?: boolean;
   disabledReason?: string;
+  /** [Select] on List<T>: start a Revit viewport multi-pick via the shared handlePick. */
+  onPick?: () => void;
+  isPicking?: boolean;
 }
 
 interface ComputeActionButtonProps {
@@ -63,6 +66,8 @@ interface RevitPickButtonProps {
   isContextMismatch: boolean;
   disabled?: boolean;
   onPick: () => void;
+  /** [Select] on List<T>: the cursor stays active until the user finishes picking. */
+  multi?: boolean;
 }
 
 /**
@@ -87,7 +92,8 @@ const RevitPickButton: React.FC<RevitPickButtonProps> = ({
   isPicking,
   isContextMismatch,
   disabled,
-  onPick
+  onPick,
+  multi
 }) => (
   <div className="relative group/pick flex-shrink-0">
     <button
@@ -95,7 +101,7 @@ const RevitPickButton: React.FC<RevitPickButtonProps> = ({
       onClick={onPick}
       disabled={disabled || isPicking}
       aria-busy={isPicking}
-      aria-label={isPicking ? "Selecting in Revit" : `Pick ${selectionType} in Revit`}
+      aria-label={isPicking ? "Selecting in Revit" : `Pick ${multi ? "multiple " : ""}${selectionType} in Revit`}
       className={`w-10 h-10 flex items-center justify-center rounded-xl border transition-all flex-shrink-0
         ${isPicking
           ? "animate-pulse bg-blue-50 dark:bg-blue-900/20 border-blue-300 dark:border-blue-500/40 text-blue-500 cursor-wait"
@@ -116,7 +122,9 @@ const RevitPickButton: React.FC<RevitPickButtonProps> = ({
         <div className="text-slate-600 dark:text-slate-300 text-xs font-medium leading-normal">
           {selectionType === 'Point'
             ? "Click a point in the Revit viewport."
-            : "Click an element in the Revit viewport."}{" "}
+            : multi
+              ? "Click elements in the Revit viewport, then press Esc there when done."
+              : "Click an element in the Revit viewport."}{" "}
           Press Esc there to cancel.
         </div>
       </div>
@@ -489,7 +497,7 @@ const SingleSelectInput: React.FC<MultiSelectInputProps> = ({ param, index, onCh
   );
 };
 
-const MultiSelectInput: React.FC<MultiSelectInputProps> = ({ param, index, onChange, onCompute, isComputing, disabled, disabledReason }) => {
+const MultiSelectInput: React.FC<MultiSelectInputProps> = ({ param, index, onChange, onCompute, isComputing, disabled, disabledReason, onPick, isPicking }) => {
   const { revitStatus } = useRevitStatus();
   const [searchTerm, setSearchTerm] = useState("");
 
@@ -508,7 +516,9 @@ const MultiSelectInput: React.FC<MultiSelectInputProps> = ({ param, index, onCha
   };
 
   const selectedValues = getMultiSelectValues();
-  const filteredOptions = (param.options || []).filter(opt =>
+  // [Select] on List<T> has no hydration options — the picked ids ARE the list.
+  const availableOptions = onPick ? selectedValues : (param.options || []);
+  const filteredOptions = availableOptions.filter(opt =>
     opt.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
@@ -558,15 +568,26 @@ const MultiSelectInput: React.FC<MultiSelectInputProps> = ({ param, index, onCha
           />
         </div>
 
-        <ComputeActionButton
-          param={param}
-          onCompute={onCompute}
-          isComputing={isComputing}
-          disabled={disabled}
-          disabledReason={disabledReason}
-          isContextMismatch={!!isContextMismatch}
-          compact
-        />
+        {onPick ? (
+          <RevitPickButton
+            selectionType={param.selectionType || "Element"}
+            isPicking={!!isPicking}
+            isContextMismatch={!!isContextMismatch}
+            disabled={disabled}
+            onPick={onPick}
+            multi={param.selectionType === "Element"}
+          />
+        ) : (
+          <ComputeActionButton
+            param={param}
+            onCompute={onCompute}
+            isComputing={isComputing}
+            disabled={disabled}
+            disabledReason={disabledReason}
+            isContextMismatch={!!isContextMismatch}
+            compact
+          />
+        )}
       </div>
 
       <div className="bg-transparent p-1">
@@ -581,7 +602,7 @@ const MultiSelectInput: React.FC<MultiSelectInputProps> = ({ param, index, onCha
           />
         ) : (
           <div className="h-56 py-10 text-center text-xs text-slate-400 font-bold  tracking-wide ">
-            Discovery awaiting...
+            {onPick ? "Pick elements in the Revit viewport to add them here." : "Discovery awaiting..."}
           </div>
         )}
       </div>
@@ -719,7 +740,21 @@ export const ParameterInput: React.FC<ParameterInputProps> = ({ param, index, on
       return <SingleSelectInput param={param} index={index} onChange={onChange} disabled={disabled} />;
     }
 
-    if (param.multiSelect) return <MultiSelectInput param={param} index={index} onChange={onChange} onCompute={onCompute} isComputing={isComputing} disabled={disabled} />;
+    // [Select] on List<T> is a viewport multi-pick, not a computed dropdown: route
+    // it through handlePick (same promise/indicator as every other pick type).
+    const canMultiPick = !!onPickObject && !!param.selectionType && param.selectionType !== "None";
+    if (param.multiSelect) return (
+      <MultiSelectInput
+        param={param}
+        index={index}
+        onChange={onChange}
+        onCompute={onCompute}
+        isComputing={isComputing}
+        disabled={disabled}
+        onPick={canMultiPick ? () => handlePick(param.selectionType!) : undefined}
+        isPicking={isPicking}
+      />
+    );
 
     if (param.type === "boolean") {
       const isChecked = param.value === true || (typeof param.value === 'string' && param.value.toLowerCase() === 'true');
