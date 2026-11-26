@@ -14,6 +14,7 @@ interface ReportingParametersProps {
   removeColumn: (name: string) => void;
   updateColumnUnit: (name: string, unit: string | undefined) => void;
   rootGroup: QueryGroup;
+  isDisabled?: boolean;
 }
 
 export const ReportingParameters: React.FC<ReportingParametersProps> = ({
@@ -26,7 +27,8 @@ export const ReportingParameters: React.FC<ReportingParametersProps> = ({
   addColumn,
   removeColumn,
   updateColumnUnit,
-  rootGroup
+  rootGroup,
+  isDisabled = false
 }) => {
   const dropdownRef = useRef<HTMLDivElement>(null);
 
@@ -106,17 +108,18 @@ export const ReportingParameters: React.FC<ReportingParametersProps> = ({
             <div className="relative">
               <input
                 type="text"
-                placeholder="Add additional data columns..."
+                placeholder={isDisabled ? 'Connect Revit to add parameters...' : 'Add additional data columns...'}
                 value={columnSearch}
-                onFocus={() => setIsColumnDropdownOpen(true)}
+                disabled={isDisabled}
+                onFocus={() => !isDisabled && setIsColumnDropdownOpen(true)}
                 onChange={(e) => setColumnSearch(e.target.value)}
-                className="w-full bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl px-4 py-2.5 text-sm font-bold focus:border-blue-500/50 focus:ring-4 focus:ring-blue-500/5 outline-none transition-all dark:text-white  pr-10"
+                className="w-full bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl px-4 py-2.5 text-sm font-bold focus:border-blue-500/50 focus:ring-4 focus:ring-blue-500/5 outline-none transition-all dark:text-white  pr-10 disabled:opacity-50 disabled:cursor-not-allowed"
               />
               <div className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400">
                 <FontAwesomeIcon icon={isColumnDropdownOpen ? faSearch : faChevronDown} className="text-caption" />
               </div>
             </div>
-            {isColumnDropdownOpen && (
+            {isColumnDropdownOpen && !isDisabled && (
               <div className="absolute top-full left-0 right-0 mt-2 bg-white dark:bg-slate-900 rounded-xl shadow-lg z-[100] max-h-64 overflow-y-auto custom-scrollbar border-t-4 border-t-blue-500 animate-in fade-in slide-in-from-top-2">
                 <div className="p-2 border-b border-slate-100 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50">
                   <span className="text-xs font-semibold text-slate-400  tracking-wide px-2">Available Parameters</span>

@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import api from '@/api/axios';
+import { useRevitStatus } from '@/hooks/useRevitStatus';
 import { ParameterDefinition, QueryRule, QueryGroup, OPERATORS } from '../types/queryBuilderTypes';
 
 export const useQueryBuilderLogic = (
@@ -15,6 +16,7 @@ export const useQueryBuilderLogic = (
   name?: string,
   description?: string
 ) => {
+  const { ParacoreConnected } = useRevitStatus();
   const [scope, setScope] = useState<'project' | 'selection'>(initialState?.scope || 'project');
   const [category, setCategory] = useState(initialState?.category || 'OST_Walls');
   const [categorySearch, setCategorySearch] = useState('');
@@ -34,8 +36,13 @@ export const useQueryBuilderLogic = (
     children: []
   });
   const [isLoadingParams, setIsLoadingParams] = useState(false);
+  const [paramsLoadError, setParamsLoadError] = useState<string | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const [lastGeneratedTimestamp, setLastGeneratedTimestamp] = useState<number | null>(null);
+
+  const builderBlockedReason = !ParacoreConnected
+    ? 'Open Revit and connect to the Paracore server to enable the Builder.'
+    : paramsLoadError;
 
   useEffect(() => {
     if (onConfigChange) {
@@ -66,19 +73,30 @@ export const useQueryBuilderLogic = (
   };
 
   useEffect(() => {
+    let cancelled = false;
     const fetchParams = async () => {
       setIsLoadingParams(true);
+      setParamsLoadError(null);
       try {
         const response = await api.get(`/api/query/parameters/${category}`);
-        setAvailableParams(response.data.parameters || []);
+        if (cancelled) return;
+        const parameters = response.data.parameters || [];
+        setAvailableParams(parameters);
+        if (parameters.length === 0) {
+          setParamsLoadError(`No parameters are available for ${category} in the active Revit document.`);
+        }
       } catch (err) {
         console.error("Failed to fetch category parameters:", err);
+        if (cancelled) return;
+        setAvailableParams([]);
+        setParamsLoadError('Open Revit and connect to the Paracore server to enable the Builder.');
       } finally {
-        setIsLoadingParams(false);
+        if (!cancelled) setIsLoadingParams(false);
       }
     };
     fetchParams();
-  }, [category]);
+    return () => { cancelled = true; };
+  }, [category, ParacoreConnected]);
 
   // CATEGORY GUARD: Prune invalid parameters when category changes
   useEffect(() => {
@@ -251,6 +269,7 @@ export const useQueryBuilderLogic = (
     availableParams,
     rootGroup,
     isLoadingParams,
+    builderBlockedReason,
     isGenerating,
     lastGeneratedTimestamp,
     updateRootGroupRecursive,

@@ -1,6 +1,6 @@
 import React from 'react';
 import { FontAwesomeIcon } from '@/components/ui/Icon';
-import { faFilter } from '@/components/ui/iconAliases';
+import { faFilter, faExclamationTriangle } from '@/components/ui/iconAliases';
 
 // Hooks
 import { useQueryBuilderLogic } from './hooks/useQueryBuilderLogic';
@@ -52,6 +52,7 @@ export const VisualQueryBuilder: React.FC<VisualQueryBuilderProps> = ({
     availableParams,
     rootGroup,
     isLoadingParams,
+    builderBlockedReason,
     isGenerating,
     lastGeneratedTimestamp,
     updateRootGroupRecursive,
@@ -65,6 +66,16 @@ export const VisualQueryBuilder: React.FC<VisualQueryBuilderProps> = ({
 
   return (
     <div className="flex flex-col gap-4">
+      {builderBlockedReason && (
+        <div role="status" className="flex items-start gap-3 px-4 py-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800/60 dark:bg-amber-900/20 dark:text-amber-200">
+          <FontAwesomeIcon icon={faExclamationTriangle} className="mt-0.5 shrink-0" />
+          <div className="flex flex-col gap-0.5">
+            <span className="text-xs font-bold  tracking-wide">Builder unavailable</span>
+            <span className="text-body-sm font-medium">{builderBlockedReason}</span>
+          </div>
+        </div>
+      )}
+
       {/* 1. Header: Category & Scope */}
       <div className="flex flex-col md:flex-row gap-6 justify-between items-start md:items-center">
         <CategorySelector
@@ -100,7 +111,9 @@ export const VisualQueryBuilder: React.FC<VisualQueryBuilderProps> = ({
             <div className="text-xs font-bold text-gray-400">No logic defined. Click 'ADD FIRST FILTER' to begin.</div>
             <button
               onClick={() => updateRootGroupRecursive([], {}, 'add_rule')}
-              className="mt-4 text-caption font-semibold text-blue-600 bg-blue-50 dark:bg-blue-900/30 px-4 py-2 rounded-lg hover:bg-blue-100 transition-all"
+              disabled={!!builderBlockedReason || isLoadingParams}
+              title={builderBlockedReason || undefined}
+              className="mt-4 text-caption font-semibold text-blue-600 bg-blue-50 dark:bg-blue-900/30 px-4 py-2 rounded-lg hover:bg-blue-100 transition-all disabled:opacity-40 disabled:grayscale disabled:cursor-not-allowed"
             >
               ADD FIRST FILTER
             </button>
@@ -127,6 +140,7 @@ export const VisualQueryBuilder: React.FC<VisualQueryBuilderProps> = ({
         removeColumn={removeColumn}
         updateColumnUnit={updateColumnUnit}
         rootGroup={rootGroup}
+        isDisabled={!!builderBlockedReason || isLoadingParams}
       />
 
       {/* 4. Footer: Generation Status & Actions */}
@@ -136,6 +150,7 @@ export const VisualQueryBuilder: React.FC<VisualQueryBuilderProps> = ({
         lastGeneratedTimestamp={lastGeneratedTimestamp}
         handleGenerate={handleGenerate}
         canGenerate={(rootGroup.children.length > 0 || selectedColumns.length > 0 || !!initialState) && !isLoadingParams}
+        blockedReason={builderBlockedReason}
         isReplacing={!!initialState}
         hasName={!!name && name.trim().length > 0}
       />
