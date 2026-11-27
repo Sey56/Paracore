@@ -12,23 +12,39 @@
       #pc-boot-splash .pc-boot-label { font-size: 12px; letter-spacing: 0.02em; }
     </style>
 
-    <!-- Google Analytics: same property as the help site. Runs on every launch, independent of the in-app opt-in toggle. -->
-    <script async src="https://www.googletagmanager.com/gtag/js?id=G-QEHWHWW12T"></script>
+    <!-- Google Analytics: dedicated ParacoreAPP property. Runs on every launch, independent of the in-app opt-in toggle. -->
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-S0HPL5M96G"></script>
     <script>
       window.dataLayer = window.dataLayer || [];
       function gtag(){dataLayer.push(arguments);}
       if (new URLSearchParams(window.location.search).get('window') !== 'sentinel') {
+        var installKey = 'paracore_ga_install_id';
+        var installId = null;
+        try { installId = localStorage.getItem(installKey); } catch (e) {}
+        var isFirstRun = !installId;
+        if (!installId) {
+          installId = 'pc_' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+          try { localStorage.setItem(installKey, installId); } catch (e) {}
+        }
         gtag('js', new Date());
-        gtag('config', 'G-QEHWHWW12T', {
+        gtag('config', 'G-S0HPL5M96G', {
           send_page_view: true,
           anonymize_ip: true,
+          user_id: installId,
           page_title: 'Paracore Desktop',
           page_location: 'https://app.paracore.dev',
           cookie_flags: 'SameSite=None;Secure'
         });
         gtag('event', 'app_open', {
-          app_name: 'Paracore Desktop'
+          app_name: 'Paracore Desktop',
+          install_id: installId
         });
+        if (isFirstRun) {
+          gtag('event', 'app_install', {
+            app_name: 'Paracore Desktop',
+            install_id: installId
+          });
+        }
       }
     </script>
 
