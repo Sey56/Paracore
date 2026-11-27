@@ -12,17 +12,21 @@
       #pc-boot-splash .pc-boot-label { font-size: 12px; letter-spacing: 0.02em; }
     </style>
 
-    <!-- Google Analytics: Anonymous startup ping (no personal data) -->
-    <script async src="https://www.googletagmanager.com/gtag/js?id=G-S0HPL5M96G"></script>
+    <!-- Google Analytics: same property as the help site. Runs on every launch, independent of the in-app opt-in toggle. -->
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-QEHWHWW12T"></script>
     <script>
       window.dataLayer = window.dataLayer || [];
       function gtag(){dataLayer.push(arguments);}
       gtag('js', new Date());
-      gtag('config', 'G-S0HPL5M96G', {
+      gtag('config', 'G-QEHWHWW12T', {
         send_page_view: true,
-        page_title: 'Paracore App',
+        anonymize_ip: true,
+        page_title: 'Paracore Desktop',
         page_location: 'https://app.paracore.dev',
         cookie_flags: 'SameSite=None;Secure'
+      });
+      gtag('event', 'app_open', {
+        app_name: 'Paracore Desktop'
       });
     </script>
 
