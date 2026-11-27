@@ -17,17 +17,19 @@
     <script>
       window.dataLayer = window.dataLayer || [];
       function gtag(){dataLayer.push(arguments);}
-      gtag('js', new Date());
-      gtag('config', 'G-QEHWHWW12T', {
-        send_page_view: true,
-        anonymize_ip: true,
-        page_title: 'Paracore Desktop',
-        page_location: 'https://app.paracore.dev',
-        cookie_flags: 'SameSite=None;Secure'
-      });
-      gtag('event', 'app_open', {
-        app_name: 'Paracore Desktop'
-      });
+      if (new URLSearchParams(window.location.search).get('window') !== 'sentinel') {
+        gtag('js', new Date());
+        gtag('config', 'G-QEHWHWW12T', {
+          send_page_view: true,
+          anonymize_ip: true,
+          page_title: 'Paracore Desktop',
+          page_location: 'https://app.paracore.dev',
+          cookie_flags: 'SameSite=None;Secure'
+        });
+        gtag('event', 'app_open', {
+          app_name: 'Paracore Desktop'
+        });
+      }
     </script>
 
     <!-- UI font is self-hosted in main.tsx; no network font dependency. -->

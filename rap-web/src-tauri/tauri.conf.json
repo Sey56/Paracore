@@ -114,7 +114,7 @@
       {
         "label": "sentinel-control",
         "title": "Sentinel Status",
-        "url": "/",
+        "url": "/?window=sentinel",
         "width": 380,
         "height": 600,
         "resizable": true,
