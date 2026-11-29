@@ -142,17 +142,18 @@ namespace CoreScript.Engine.Globals
             catch { }
 
             // 4. Native property fallback — "Level", "Name", "Category", etc.
+            // ⚠⚠ ASK FOR THIS ONE NAME, NEVER FOR THE WHOLE TABLE (2026-11-29). This block used
+            //   to call NativeProperties() and compare its `Property` column with a name it
+            //   already held — building all twelve rows to read one. Two of those rows are
+            //   WorksharingUtils round trips and one formats a curve length through the project's
+            //   units, so a MISS (the common case: a name that no element of the type declares)
+            //   cost ≈0.5 s on HGS RESIDENCE. Multiplied by a few thousand walls that froze
+            //   Revit's single-threaded UI for tens of minutes with no dialog to clear.
             try
             {
-                foreach (var np in e.NativeProperties())
-                {
-                    dynamic d = np;
-                    if (string.Equals((string)d.Property, name, StringComparison.OrdinalIgnoreCase))
-                    {
-                        var val = (string)d.Value;
-                        if (val != "-" && !string.IsNullOrEmpty(val)) return val;
-                    }
-                }
+                if (TryNativePropertyValue(e, name, out var nativeVal)
+                    && !string.IsNullOrEmpty(nativeVal) && nativeVal != "-")
+                    return nativeVal;
             }
             catch { }
 
@@ -234,12 +235,9 @@ namespace CoreScript.Engine.Globals
                 // A native property (Name, Category, …) is declared even when its text is "-".
                 try
                 {
-                    foreach (var np in e.NativeProperties())
-                    {
-                        dynamic d = np;
-                        if (string.Equals((string)d.Property, name, StringComparison.OrdinalIgnoreCase))
-                            return true;
-                    }
+                    // Existence only — the row's VALUE is never read here, so it must not be
+                    // computed (see the note in GetStr step 4).
+                    if (TryNativePropertyValue(e, name, out _)) return true;
                 }
                 catch { }
 
@@ -687,12 +685,8 @@ namespace CoreScript.Engine.Globals
 
             try
             {
-                foreach (var np in e.NativeProperties())
-                {
-                    dynamic d = np;
-                    if (string.Equals((string)d.Property, name, StringComparison.OrdinalIgnoreCase))
-                        return true;
-                }
+                // Existence only — never the whole table (see the note in GetStr step 4).
+                if (TryNativePropertyValue(e, name, out _)) return true;
             }
             catch { }
 

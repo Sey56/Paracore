@@ -197,44 +197,145 @@ namespace CoreScript.Engine.Globals
         /// descriptive, not quantities, so a truncated list would hide properties rather than
         /// shorten a report.</para>
         /// </summary>
+        /// <summary>
+        /// The native (non-parameter) property names an element answers to, in table order.
+        /// <para>⚠⚠ THE NAME LIST IS SEPARATE FROM THE VALUE RESOLVER ON PURPOSE (2026-11-29).
+        /// Two hot paths — <c>GetStr</c>'s native fallback and <c>_declaresParameter</c>'s
+        /// existence test — used to call <see cref="NativeProperties"/> and compare
+        /// <c>Property</c> against a name they already had, building ALL twelve rows to read
+        /// ONE of them. Two of those rows are <c>WorksharingUtils.GetCheckoutStatus</c> and
+        /// <c>GetModelUpdatesStatus</c> (central-model round trips on a workshared document) and
+        /// one formats a curve length through the project's units. Measured on HGS RESIDENCE:
+        /// a single name that no element of a type declares cost ≈0.5 s, and a BOQ validation
+        /// over a few thousand walls spent tens of minutes in it — Revit's UI thread busy, the
+        /// window frozen, every caller timing out. Comparing NAMES must not compute VALUES; the
+        /// table keeps one row per name, and a lookup resolves only the name it was asked for.</para>
+        /// </summary>
+        internal static readonly string[] NativePropertyNames =
+        {
+            "Name", "Id", "Category", "Class", "Level", "Workset",
+            "Design Option", "Is Editable", "Owner", "Group", "Pinned", "Location",
+        };
+
+        /// <summary>
+        /// Resolves ONE native property by name — the single implementation behind both
+        /// <see cref="NativeProperties"/> and the name-only probes in <c>GetStr</c> /
+        /// <c>_declaresParameter</c>, so the table and the lookup can never disagree.
+        /// <para>
+        /// <c>false</c> means "this element has no such ROW" — only <c>Location</c> can be
+        /// absent (an element with neither a point nor a curve location), which is why this is
+        /// Try-shaped and not a plain string: an absent row and a row whose value is "-" are
+        /// different answers, and the table has always omitted the first.
+        /// </para>
+        /// </summary>
+        internal static bool TryNativePropertyValue(Element e, string name, out string? value)
+        {
+            value = null;
+            if (e == null || string.IsNullOrEmpty(name)) return false;
+
+            if (string.Equals(name, "Name", StringComparison.OrdinalIgnoreCase))
+            {
+                value = e.Name;
+                return true;
+            }
+            if (string.Equals(name, "Id", StringComparison.OrdinalIgnoreCase))
+            {
+                value = e.Id.Value.ToString();
+                return true;
+            }
+            if (string.Equals(name, "Category", StringComparison.OrdinalIgnoreCase))
+            {
+                value = e.Category?.Name;
+                return true;
+            }
+            if (string.Equals(name, "Class", StringComparison.OrdinalIgnoreCase))
+            {
+                value = e.GetType().Name;
+                return true;
+            }
+            if (string.Equals(name, "Level", StringComparison.OrdinalIgnoreCase))
+            {
+                value = e.Document.GetElement(e.LevelId)?.Name;
+                return true;
+            }
+            if (string.Equals(name, "Workset", StringComparison.OrdinalIgnoreCase))
+            {
+                value = e.Document.GetWorksetTable().GetWorkset(e.WorksetId)?.Name;
+                return true;
+            }
+            if (string.Equals(name, "Design Option", StringComparison.OrdinalIgnoreCase))
+            {
+                value = e.DesignOption?.Name;
+                return true;
+            }
+            if (string.Equals(name, "Is Editable", StringComparison.OrdinalIgnoreCase))
+            {
+                value = e.Document.IsWorkshared
+                    ? WorksharingUtils.GetCheckoutStatus(e.Document, e.Id).ToString()
+                    : "N/A";
+                return true;
+            }
+            if (string.Equals(name, "Owner", StringComparison.OrdinalIgnoreCase))
+            {
+                value = e.Document.IsWorkshared
+                    ? WorksharingUtils.GetModelUpdatesStatus(e.Document, e.Id).ToString()
+                    : "N/A";
+                return true;
+            }
+            if (string.Equals(name, "Group", StringComparison.OrdinalIgnoreCase))
+            {
+                value = e.GroupId != ElementId.InvalidElementId
+                    ? e.Document.GetElement(e.GroupId)?.Name
+                    : null;
+                return true;
+            }
+            if (string.Equals(name, "Pinned", StringComparison.OrdinalIgnoreCase))
+            {
+                value = e.Pinned.ToString();
+                return true;
+            }
+            if (string.Equals(name, "Location", StringComparison.OrdinalIgnoreCase))
+            {
+                if (e.Location is LocationPoint lp)
+                {
+                    value = $"Point ({Math.Round(lp.Point.X, 2)}, {Math.Round(lp.Point.Y, 2)}, {Math.Round(lp.Point.Z, 2)})";
+                    return true;
+                }
+                if (e.Location is LocationCurve lc)
+                {
+                    // ⚠⚠ A BARE NUMBER IS NOT A MEASUREMENT (fixed 2026-10-27, review round 6).
+                    //   This row printed `Curve (Length: 16.62)` — internal FEET, no unit — sitting
+                    //   in the same table as parameter rows that FormatParamValue renders in the
+                    //   PROJECT's units. A reader sees 16.62 next to "5065 mm" and has no way to
+                    //   know they are the same wall. Format through the document's units; if that
+                    //   throws, label the fallback "ft" rather than dropping the unit again.
+                    string length;
+                    try
+                    {
+                        length = UnitFormatUtils.Format(e.Document.GetUnits(), SpecTypeId.Length, lc.Curve.Length, false);
+                    }
+                    catch
+                    {
+                        length = Math.Round(lc.Curve.Length, 2) + " ft";
+                    }
+                    value = $"Curve (Length: {length})";
+                    return true;
+                }
+                return false; // no Location row for this element — as before
+            }
+
+            return false;
+        }
+
         public static SchemaRows NativeProperties(this Element e)
         {
             if (e == null) return new SchemaRows(null);
 
-            var props = new List<object>();
-            void Add(string name, object val) => props.Add(new { Property = name, Value = val?.ToString() ?? "-" });
-
-            Add("Name", e.Name);
-            Add("Id", e.Id.Value);
-            Add("Category", e.Category?.Name);
-            Add("Class", e.GetType().Name);
-            Add("Level", e.Document.GetElement(e.LevelId)?.Name);
-            Add("Workset", e.Document.GetWorksetTable().GetWorkset(e.WorksetId)?.Name);
-            Add("Design Option", e.DesignOption?.Name);
-            Add("Is Editable", e.Document.IsWorkshared ? (object)WorksharingUtils.GetCheckoutStatus(e.Document, e.Id) : "N/A");
-            Add("Owner", e.Document.IsWorkshared ? (object)WorksharingUtils.GetModelUpdatesStatus(e.Document, e.Id) : "N/A");
-            Add("Group", e.GroupId != ElementId.InvalidElementId ? (object)e.Document.GetElement(e.GroupId)?.Name : null);
-            Add("Pinned", e.Pinned);
-
-            if (e.Location is LocationPoint lp) Add("Location", $"Point ({Math.Round(lp.Point.X, 2)}, {Math.Round(lp.Point.Y, 2)}, {Math.Round(lp.Point.Z, 2)})");
-            else if (e.Location is LocationCurve lc)
+            var props = new List<object>(NativePropertyNames.Length);
+            foreach (var name in NativePropertyNames)
             {
-                // ⚠⚠ A BARE NUMBER IS NOT A MEASUREMENT (fixed 2026-10-27, review round 6).
-                //   This row printed `Curve (Length: 16.62)` — internal FEET, no unit — sitting
-                //   in the same table as parameter rows that FormatParamValue renders in the
-                //   PROJECT's units. A reader sees 16.62 next to "5065 mm" and has no way to
-                //   know they are the same wall. Format through the document's units; if that
-                //   throws, label the fallback "ft" rather than dropping the unit again.
-                string length;
-                try
-                {
-                    length = UnitFormatUtils.Format(e.Document.GetUnits(), SpecTypeId.Length, lc.Curve.Length, false);
-                }
-                catch
-                {
-                    length = Math.Round(lc.Curve.Length, 2) + " ft";
-                }
-                Add("Location", $"Curve (Length: {length})");
+                if (!TryNativePropertyValue(e, name, out var value)) continue;
+                props.Add(new { Property = name, Value = value ?? "-" });
             }
 
             return new SchemaRows(props);
