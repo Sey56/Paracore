@@ -244,6 +244,75 @@ namespace CoreScript.Engine.Globals
         private static readonly string _logPath = Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.ApplicationData), "paracore-data", "logs", "TxDebugLog.txt");
 
         /// <summary>
+        /// What THIS RUN has already committed, so a failure can say what is in the model.
+        ///
+        /// <para>
+        /// <b>Why this exists.</b> A <c>Transact</c> is all-or-nothing on its own, and that is
+        /// correct — a failure inside it rolls back and reports. But a SCRIPT is not one
+        /// transaction: two <c>Transact</c> calls, the second throws, and the first is committed
+        /// and stays. The caller then reads "❌ …" and has no way to learn that half the work
+        /// landed. That is not corruption; it is a partial result reported as a total failure —
+        /// the same class of defect as a dry run that reports 0 because it measured nothing.
+        /// </para>
+        /// <para>
+        /// ⚠ Reset by <c>ExecutionGlobals.SetContext</c> — once per submission, on BOTH funnels.
+        /// A ledger that outlived its run would attribute an earlier script's writes to this one.
+        /// </para>
+        /// <para>
+        /// ⚠ <b>Thread-static</b>, because a script runs on Revit's UI thread and two runs must
+        /// not share a ledger. A <c>Transact</c> started on another thread (a watchdog tick)
+        /// records into that thread's ledger and is simply not reported — best effort, and the
+        /// alternative is a lock on every write.
+        /// </para>
+        /// </summary>
+        [ThreadStatic] private static List<(string Name, int Added, int Modified, int Deleted)>? _committedThisRun;
+
+        /// <summary>Starts a fresh ledger for this submission. Called from SetContext.</summary>
+        public static void BeginRun() => _committedThisRun = null;
+
+        private static void RecordCommitted(string name, int added, int modified, int deleted)
+        {
+            try
+            {
+                (_committedThisRun ??= new List<(string, int, int, int)>())
+                    .Add((name ?? "Transaction", added, modified, deleted));
+            }
+            catch
+            {
+                // ⚠ A ledger is a diagnostic. It must never be the reason a committed write
+                //   reports failure.
+            }
+        }
+
+        /// <summary>
+        /// One paragraph naming what this run had already committed, or empty when it had
+        /// committed nothing.
+        /// ⚠ Callers must NOT print this for a DRY RUN — that run is rolled back, so its commits
+        /// are not in the model and the paragraph would be a lie.
+        /// </summary>
+        public static string DescribeCommittedThisRun()
+        {
+            var ledger = _committedThisRun;
+            if (ledger == null || ledger.Count == 0) return string.Empty;
+
+            int added = 0, modified = 0, deleted = 0;
+            var names = new List<string>();
+            foreach (var entry in ledger)
+            {
+                added += entry.Added;
+                modified += entry.Modified;
+                deleted += entry.Deleted;
+                names.Add(entry.Name);
+            }
+
+            return "⚠ PARTIAL RESULT — this run had ALREADY COMMITTED " + ledger.Count
+                 + " transaction(s) before it failed: " + added + " added, " + modified
+                 + " modified, " + deleted + " deleted. Those changes are STILL IN THE MODEL —"
+                 + " a Transact is all-or-nothing on its own, not for the whole script."
+                 + Environment.NewLine + "   Committed: " + string.Join(", ", names);
+        }
+
+        /// <summary>
         /// Runs <paramref name="action"/> in a transaction and returns what it did. Kept for
         /// backward compatibility; the parameterless overload is preferred.
         /// </summary>
@@ -371,6 +440,11 @@ namespace CoreScript.Engine.Globals
                 //    engine used to discard. A silent rollback is a silent failure.
                 report.Committed = report.Status == TransactionStatus.Committed;
                 report.RolledBack = !report.Committed;
+                // ⚠ Recorded only when it STUCK. A refused Commit is already rolled back by Revit,
+                //   so counting it would make a later failure report claim writes that are not in
+                //   the model — the same "plausible number" defect the ledger exists to prevent.
+                if (report.Committed)
+                    RecordCommitted(transactionName, added.Count, modified.Count, deleted.Count);
                 Log(report.Committed
                     ? $"Transaction committed successfully: {transactionName}"
                     : $"Transaction did NOT commit: {transactionName} returned {report.Status}");

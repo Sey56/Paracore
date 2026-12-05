@@ -54,22 +54,42 @@ namespace CoreScript.Engine.Core
         /// </summary>
         /// <param name="diagnostics">Diagnostics from the compilation.</param>
         /// <param name="combinedCode">
-        /// The text that was COMPILED — the whole file, prelude included. Its physical lines are
-        /// what <see cref="InjectedWrapperShiftAt"/> has to read, because that is where the
-        /// injected text sits. ⚠ Unlike <see cref="MapReplDiagnostics"/>, which is handed the
-        /// rewritten submission with NO prelude and therefore indexes by the MAPPED line, this
-        /// one indexes by the RAW line. The two are not interchangeable — see the note there.
+        /// A FALLBACK for the text that was compiled, used only when no diagnostic carries a
+        /// syntax tree. The physical lines <see cref="InjectedWrapperShiftAt"/> reads come from
+        /// the tree Roslyn actually compiled, because that is the only text whose line numbers
+        /// agree with the ones in the diagnostic — see the note in the body.
+        /// ⚠ Unlike <see cref="MapReplDiagnostics"/>, which is handed the rewritten submission
+        /// with NO prelude and therefore indexes by the MAPPED line, this one indexes by the
+        /// RAW line. The two are not interchangeable — see the note there.
         /// </param>
         public static List<MappedDiagnostic> MapAndDeduplicate(
             IEnumerable<Diagnostic> diagnostics,
             string combinedCode)
         {
+            var all = (diagnostics ?? Enumerable.Empty<Diagnostic>()).ToList();
+
+            // ⚠⚠ INDEX BY THE TEXT ROSLYN ACTUALLY COMPILED, NOT BY THE CALLER'S COPY
+            //   (measured 2026-12-05, on the operator's own TestScript).
+            //   `ScriptCompiler.CreateScript` prepends TWO lines — two `using`s — to whatever it
+            //   is handed, so a raw line number is always relative to a text two lines longer
+            //   than the `finalScriptCode` that `CodeRunner` still holds at catch time. Indexing
+            //   the caller's string with it read the line ABOVE the one carrying the injected
+            //   wrapper, found no prefix there, subtracted nothing, and reported
+            //   `TestScript.cs(5,92)` for an error at column 35 — i.e. THE SAME SYMPTOM SURVIVED
+            //   fixing the prefix list, because the prefix was being looked for on the wrong
+            //   physical line. Probed end to end through the real construction: the 91-character
+            //   line sits at finalScriptCode line 9 and Roslyn reports raw line 11.
+            //   The tree that produced the diagnostic is the only text whose line numbers are
+            //   self-consistent with the diagnostic, so it wins. `combinedCode` remains the
+            //   fallback for a diagnostic that carries no tree (a `#error`, a command-line one).
+            var compiledText = FirstSourceText(all) ?? combinedCode;
+
             // Normalise the line endings ONCE, exactly as MapReplDiagnostics does: the shift is
             // computed by scanning one physical line, and a stray \r would be counted as a
             // character of injected text.
-            var lines = (combinedCode ?? string.Empty).Replace("\r\n", "\n").Split('\n');
+            var lines = (compiledText ?? string.Empty).Replace("\r\n", "\n").Split('\n');
 
-            var mapped = diagnostics
+            var mapped = all
                 .Where(d => d.Severity == DiagnosticSeverity.Error || d.Severity == DiagnosticSeverity.Warning)
                 .Select(d => MapNative(d, lines))
                 .ToList();
@@ -81,6 +101,26 @@ namespace CoreScript.Engine.Core
                 .OrderBy(m => m.FileName)
                 .ThenBy(m => m.Line)
                 .ToList();
+        }
+
+        /// <summary>
+        /// The text of the syntax tree behind the first LOCATED diagnostic, or null when none of
+        /// them has one.
+        ///
+        /// ⚠ <b>Never throws.</b> This runs inside a failure path; an exception here would
+        /// replace the real diagnostic with a reporting error.
+        /// </summary>
+        private static string? FirstSourceText(List<Diagnostic> diagnostics)
+        {
+            foreach (var d in diagnostics)
+            {
+                var tree = d.Location.SourceTree;
+                if (tree == null)
+                    continue;
+                try { return tree.GetText().ToString(); }
+                catch { }
+            }
+            return null;
         }
 
         /// <summary>
@@ -270,6 +310,85 @@ namespace CoreScript.Engine.Core
                 .OrderBy(m => m.Line)
                 .ThenBy(m => m.Column)
                 .ToList();
+        }
+
+        /// <summary>
+        /// The FIRST stack frame that names the USER'S script, rendered for a human, or empty
+        /// when the trace carries no script frame.
+        ///
+        /// <para>
+        /// ⚠ <b>First, not deepest.</b> Frames below the script are engine internals
+        /// (<c>ScriptApi</c>, <c>Tx</c>, <c>SetVal</c>) and name no line the caller wrote —
+        /// reporting one of those would be a line number that is technically real and
+        /// practically useless. The frame that matters is the caller's own call site.
+        /// </para>
+        /// <para>
+        /// ⚠⚠ <b>WHICH FRAMES COUNT — the separator is the whole discriminator.</b> A script
+        /// document name never contains a directory separator: the REPL names its submission
+        /// <c>"script"</c> (<c>#line 1 "script"</c>) and the gallery names it after the source
+        /// file (<c>#line 1 "TestScript.cs"</c>). Engine frames always carry an absolute path,
+        /// because they are compiled into <c>CoreScript.Engine.dll</c>:
+        /// <c>in C:\…\ScriptApi.cs:line 102</c>. The pattern below therefore refuses to match a
+        /// document containing a colon — which an absolute Windows path always does at its drive
+        /// letter — and moves on to the next frame. ⚠ Matching ANY <c>file:line</c> instead would
+        /// report <c>ScriptApi.cs:102</c> as if the author had written it.
+        /// </para>
+        /// <para>
+        /// ⚠ <b>Never throws.</b> This runs inside the failure path; an exception here would
+        /// replace the real error with a reporting error.
+        /// </para>
+        /// </summary>
+        public static string DescribeRuntimeLocation(Exception ex)
+        {
+            try
+            {
+                var trace = ex?.StackTrace;
+                if (string.IsNullOrEmpty(trace))
+                    return string.Empty;
+
+                foreach (var raw in trace.Split('\n'))
+                {
+                    var frame = raw.Trim();
+                    if (frame.Length == 0)
+                        continue;
+
+                    var m = System.Text.RegularExpressions.Regex.Match(
+                        frame,
+                        @"in\s+(?<doc>[^:\r\n]+):\s*line\s+(?<line>\d+)",
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                    if (!m.Success)
+                        continue;
+
+                    // ⚠⚠ A LAMBDA FRAME REPORTS ITS OPENING LINE, NOT THE FAILING STATEMENT
+                    //   (measured live 2026-11-06, Revit 2027, operator report: "Base Offset is
+                    //   mentioned at line 10 in the REPL playground... so the numbering is
+                    //   confusing").
+                    //   Roslyn emits the delegate as `<>c.<<Initialize>>b__N_M`, and that
+                    //   method's sequence point is the line the lambda STARTS on. Probed
+                    //   directly: with the failing `.Select(dr => new { … dr.GetNum(…) })`
+                    //   closing the `new` on line 4 and the call on line 7, the trace read
+                    //   `in script:line 4` — and top-level code in the same submission
+                    //   (`d__0.MoveNext() in script:line 2`) was correct, so this is NOT a
+                    //   prelude/offset error and cannot be fixed by subtracting a constant.
+                    //   Saying "at your line 4" then accuses a line the caller did not write
+                    //   anything wrong on. Name it as the lambda it is: the exception text
+                    //   above already names the exact call.
+                    bool inLambdaFrame =
+                        frame.IndexOf("<>c", StringComparison.Ordinal) >= 0
+                        || System.Text.RegularExpressions.Regex.IsMatch(frame, @"b__\d+_\d+");
+
+                    return inLambdaFrame
+                        ? "  in the lambda starting at your line " + m.Groups["line"].Value
+                          + " — the failing call is named above."
+                        : "  at your line " + m.Groups["line"].Value + " — the script stopped here.";
+                }
+
+                return string.Empty;
+            }
+            catch
+            {
+                return string.Empty;
+            }
         }
     }
 }

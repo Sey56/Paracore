@@ -1,4 +1,4 @@
-using Microsoft.CodeAnalysis.Scripting;
+﻿using Microsoft.CodeAnalysis.Scripting;
 using Microsoft.CodeAnalysis.CSharp.Scripting;
 using System;
 using System.Collections.Generic;
@@ -560,7 +560,9 @@ namespace CoreScript.Engine.Core
                 // it does. `ex.Message` alone ("Attempted to divide by zero.") sends the
                 // caller hunting through a snippet it cannot see. See WithEmitDebugInformation
                 // above for why the frame only became available once debug info was emitted.
-                string where = DescribeRuntimeLocation(ex);
+                // ⚠ The locator lives in DiagnosticMapper now (2026-12-05): the gallery path
+                // needs the same answer, and two copies of a coordinate rule drift.
+                string where = DiagnosticMapper.DescribeRuntimeLocation(ex);
                 string message = string.IsNullOrEmpty(where)
                     ? ex.Message
                     : ex.Message + Environment.NewLine + where;
@@ -583,70 +585,6 @@ namespace CoreScript.Engine.Core
                 // Commits the envelope when the script SUCCEEDED. On the failure path this is
                 // a no-op: RollbackNow() has already finished and marked the scope closed.
                 runScope?.Dispose();
-            }
-        }
-
-        /// <summary>
-        /// The FIRST stack frame that names the user's script, rendered for a human, or
-        /// empty when the trace carries no script frame.
-        ///
-        /// <para>
-        /// ⚠ <b>First, not deepest.</b> Frames below the script are engine internals
-        /// (<c>ScriptApi</c>, <c>Tx</c>, <c>SetVal</c>) and name no line the caller wrote —
-        /// reporting one of those would be a line number that is technically real and
-        /// practically useless. The frame that matters is the caller's own call site.
-        /// </para>
-        /// <para>
-        /// ⚠ <b>Never throws.</b> This runs inside the failure path; an exception here would
-        /// replace the real error with a reporting error.
-        /// </para>
-        /// </summary>
-        private static string DescribeRuntimeLocation(Exception ex)
-        {
-            try
-            {
-                var trace = ex?.StackTrace;
-                if (string.IsNullOrEmpty(trace))
-                    return string.Empty;
-
-                foreach (var raw in trace.Split('\n'))
-                {
-                    var frame = raw.Trim();
-                    if (frame.Length == 0)
-                        continue;                        var m = System.Text.RegularExpressions.Regex.Match(
-                            frame, @"in\s+script\s*:\s*line\s+(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-                    if (m.Success)
-                    {
-                        // ⚠⚠ A LAMBDA FRAME REPORTS ITS OPENING LINE, NOT THE FAILING STATEMENT
-                        //   (measured live 2026-11-06, Revit 2027, operator report: "Base Offset is
-                        //   mentioned at line 10 in the REPL playground... so the numbering is
-                        //   confusing").
-                        //   Roslyn emits the delegate as `<>c.<<Initialize>>b__N_M`, and that
-                        //   method's sequence point is the line the lambda STARTS on. Probed
-                        //   directly: with the failing `.Select(dr => new { … dr.GetNum(…) })`
-                        //   closing the `new` on line 4 and the call on line 7, the trace read
-                        //   `in script:line 4` — and top-level code in the same submission
-                        //   (`d__0.MoveNext() in script:line 2`) was correct, so this is NOT a
-                        //   prelude/offset error and cannot be fixed by subtracting a constant.
-                        //   Saying "at your line 4" then accuses a line the caller did not write
-                        //   anything wrong on. Name it as the lambda it is: the exception text
-                        //   above already names the exact call.
-                        bool inLambdaFrame =
-                            frame.IndexOf("<>c", StringComparison.Ordinal) >= 0
-                            || System.Text.RegularExpressions.Regex.IsMatch(frame, @"b__\d+_\d+");
-
-                        return inLambdaFrame
-                            ? "  in the lambda starting at your line " + m.Groups[1].Value
-                              + " — the failing call is named above."
-                            : "  at your line " + m.Groups[1].Value + " — the script stopped here.";
-                    }
-                }
-
-                return string.Empty;
-            }
-            catch
-            {
-                return string.Empty;
             }
         }
 

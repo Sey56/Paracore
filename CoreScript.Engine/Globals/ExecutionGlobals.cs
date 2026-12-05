@@ -172,6 +172,15 @@ namespace CoreScript.Engine.Globals
             //   loop reset its own budget by calling anything that re-enters SetContext).
             context._memoryBaseline = GC.GetTotalMemory(false);
             context._budgetChecks = 0;
+
+            // ⚠⚠ THE PER-RUN LEDGER RESETS HERE, at the same boundary and for the same reason as
+            //   the budget above (2026-12-05). `Tx` records every transaction it COMMITTED so a
+            //   later failure can say what is already in the model. It is per SUBMISSION, not per
+            //   process: an entry left over from an earlier run would be reported as if this run
+            //   had made it. This is the one line both funnels pass through — `CodeRunner` for a
+            //   gallery tool, `ReplSessionManager` for a snippet — so the reset cannot be
+            //   forgotten on one of them.
+            Tx.BeginRun();
         }
 
         public static void ClearContext()

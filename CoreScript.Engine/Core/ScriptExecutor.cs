@@ -57,14 +57,33 @@ namespace CoreScript.Engine.Core
                 // like LicenseException already have a clear emoji-prefixed message.
                 string errorMsg = targetEx.Message;
 
+                // ⚠⚠ THIS PATH SWALLOWS THE EXCEPTION, so CodeRunner's catch never sees it — a
+                //   CACHED second run and a PRECOMPILED pack tool both fail HERE (2026-12-05).
+                //   It therefore has to name the line itself; otherwise a tool reports "at your
+                //   line 143" on its first run and nothing at all on every later one, which reads
+                //   as the line having disappeared. The sequence points come from the embedded
+                //   PDB that ScriptCompiler.CompileToBytes now emits.
+                string where = DiagnosticMapper.DescribeRuntimeLocation(targetEx);
+                if (!string.IsNullOrEmpty(where))
+                {
+                    errorMsg += Environment.NewLine + where;
+                }
                 // Append first stack frame only for unexpected system errors
                 // (not for intentional business-logic exceptions like LicenseException).
-                if (!(targetEx is LicenseException) && targetEx.StackTrace != null)
+                else if (!(targetEx is LicenseException) && targetEx.StackTrace != null)
                 {
                     errorMsg += $"\n{targetEx.StackTrace.Split('\n').FirstOrDefault()}";
                 }
 
-                return ExecutionResult.Failure(errorMsg, context.PrintLog.ToArray());
+                var failure = ExecutionResult.Failure(errorMsg, context.PrintLog.ToArray());
+                // ⚠ The STACK goes to ErrorDetails, never into the message: the message is what a
+                //   human reads in the desktop console, and it is what the MCP quotes back.
+                failure.ErrorDetails = (targetEx.StackTrace ?? string.Empty)
+                    .Split('\n')
+                    .Select(frame => frame.Trim())
+                    .Where(frame => frame.Length > 0)
+                    .ToArray();
+                return failure;
             }
             finally
             {

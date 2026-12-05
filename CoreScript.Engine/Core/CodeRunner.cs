@@ -105,6 +105,12 @@ namespace CoreScript.Engine.Core
             string finalScriptCode = string.Empty; // Store for error mapping
             string scriptPath = string.Empty;
 
+            // ⚠ Declared OUTSIDE the try (2026-12-05): the catch has to know whether this run was
+            //   a DRY RUN. A dry run is rolled back, so whatever it committed is NOT in the model
+            //   and must not be reported as if it were. Same reason ReplSessionManager declares
+            //   its runScope outside its try — the failure path is the one that needs the answer.
+            bool isDryRun = false;
+
             try
             {
                 // ⚠ The guard's counters start HERE, in the one funnel that both SOURCE and
@@ -283,7 +289,7 @@ namespace CoreScript.Engine.Core
                 // counts as a dry run they would disagree about the gate's SCOPE, which is worse
                 // than disagreeing about a word (rule 14).
                 parameters.TryGetValue("__dry_run__", out var dryRunObj);
-                bool isDryRun = ConfirmationRequirements.IsDryRun(dryRunObj);
+                isDryRun = ConfirmationRequirements.IsDryRun(dryRunObj);
 
                 // ── [Confirm("TEXT")] — ENFORCED, not decorative ────────────────
                 // ParameterExtractor compiles [Confirm("APPLY")] into
@@ -717,36 +723,68 @@ namespace CoreScript.Engine.Core
             {
                 FileLogger.LogError("🛑 CodeRunner Exception: " + ex.ToString());
 
-                string summaryMessage;
-                List<string> details = new List<string>();
-
                 // Unwrap AggregateException for better reporting
                 var actualEx = (ex is AggregateException aex && aex.InnerException != null) ? aex.InnerException : ex;
 
                 if (actualEx is CompilationErrorException cex)
                 {
-                    summaryMessage = "Compilation Failed";
-
-                    // Use DiagnosticMapper to get correct file/line mappings
+                    // Compile errors are ALREADY in the user's coordinates (DiagnosticMapper maps
+                    // the line through #line and the column past the injected prefixes), and they
+                    // belong in the message itself: there is nothing else to say about a script
+                    // that never ran, and both frontends render the list inline.
                     var mappedErrors = DiagnosticMapper.MapAndDeduplicate(
                         cex.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error),
                         finalScriptCode);
 
-                    details = mappedErrors.Select(e => e.ToString()).ToList();
-                }
-                else
-                {
-                    summaryMessage = actualEx.Message;
-                }
+                    List<string> compileDetails = mappedErrors.Select(e => e.ToString()).ToList();
+                    if (compileDetails.Count == 0)
+                        compileDetails.Add(cex.Message);
 
-                var failureResult = ExecutionResult.Failure($"❌ {summaryMessage}", context.PrintLog.ToArray());
-                if (details.Any())
-                {
+                    var compileFailure = ExecutionResult.Failure("❌ Compilation Failed", context.PrintLog.ToArray());
                     // Format multiple errors with newlines for clean wrap in frontend
-                    failureResult.ErrorMessage = $"❌ {summaryMessage}:{Environment.NewLine}{string.Join(Environment.NewLine, details)}";
-                    failureResult.ErrorDetails = details.ToArray();
+                    compileFailure.ErrorMessage = $"❌ Compilation Failed:{Environment.NewLine}"
+                                                + string.Join(Environment.NewLine, compileDetails);
+                    compileFailure.ErrorDetails = compileDetails.ToArray();
+                    compileFailure.ScriptName = topLevelScriptName;
+                    return compileFailure;
                 }
 
+                // ── RUNTIME FAILURE ────────────────────────────────────────────────────
+                // ⚠ Three things the caller needs, and used to be denied (2026-12-05):
+                //
+                //   1. WHERE it stopped. `ex.Message` alone ("Object reference not set to an
+                //      instance of an object.") sent the author — or the agent that wrote the
+                //      tool — hunting through a file it could not see. The sequence points that
+                //      ScriptCompiler now emits turn that into "at your line 143".
+                //
+                //   2. WHAT WAS ALREADY COMMITTED. A Transact is all-or-nothing ON ITS OWN, not
+                //      for the whole script: two blocks, the second throws, the first stays. This
+                //      is reported here and NOT for a dry run, whose writes are rolled back —
+                //      saying "still in the model" about a rolled-back run would be a lie.
+                //
+                //   3. The STACK, in ErrorDetails and never in ErrorMessage. It is what the MCP
+                //      forwards to the agent; inline it would bury the one line a human reading
+                //      the desktop console actually needs.
+                string where = DiagnosticMapper.DescribeRuntimeLocation(actualEx);
+                string message = string.IsNullOrEmpty(where)
+                    ? actualEx.Message
+                    : actualEx.Message + Environment.NewLine + where;
+
+                string committed = isDryRun ? string.Empty : Tx.DescribeCommittedThisRun();
+                if (!string.IsNullOrEmpty(committed))
+                    message += Environment.NewLine + Environment.NewLine + committed;
+
+                var errorDetails = (actualEx.StackTrace ?? string.Empty)
+                    .Split('\n')
+                    .Select(frame => frame.Trim())
+                    .Where(frame => frame.Length > 0)
+                    .ToList();
+                if (!string.IsNullOrEmpty(committed))
+                    errorDetails.Add(committed);
+
+                var failureResult = ExecutionResult.Failure($"❌ {message}", context.PrintLog.ToArray());
+                failureResult.ErrorMessage = $"❌ {message}";
+                failureResult.ErrorDetails = errorDetails.ToArray();
                 failureResult.ScriptName = topLevelScriptName;
                 return failureResult;
             }
