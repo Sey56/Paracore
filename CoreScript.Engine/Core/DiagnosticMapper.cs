@@ -52,13 +52,26 @@ namespace CoreScript.Engine.Core
         /// <summary>
         /// Maps diagnostics to source files using Roslyn's native mapping and deduplicates them.
         /// </summary>
+        /// <param name="diagnostics">Diagnostics from the compilation.</param>
+        /// <param name="combinedCode">
+        /// The text that was COMPILED — the whole file, prelude included. Its physical lines are
+        /// what <see cref="InjectedWrapperShiftAt"/> has to read, because that is where the
+        /// injected text sits. ⚠ Unlike <see cref="MapReplDiagnostics"/>, which is handed the
+        /// rewritten submission with NO prelude and therefore indexes by the MAPPED line, this
+        /// one indexes by the RAW line. The two are not interchangeable — see the note there.
+        /// </param>
         public static List<MappedDiagnostic> MapAndDeduplicate(
             IEnumerable<Diagnostic> diagnostics,
             string combinedCode)
         {
+            // Normalise the line endings ONCE, exactly as MapReplDiagnostics does: the shift is
+            // computed by scanning one physical line, and a stray \r would be counted as a
+            // character of injected text.
+            var lines = (combinedCode ?? string.Empty).Replace("\r\n", "\n").Split('\n');
+
             var mapped = diagnostics
                 .Where(d => d.Severity == DiagnosticSeverity.Error || d.Severity == DiagnosticSeverity.Warning)
-                .Select(MapNative)
+                .Select(d => MapNative(d, lines))
                 .ToList();
 
             // Deduplicate based on (FileName, Line, ErrorId, Message)
@@ -70,22 +83,41 @@ namespace CoreScript.Engine.Core
                 .ToList();
         }
 
-        private static MappedDiagnostic MapNative(Diagnostic diagnostic)
+        /// <summary>
+        /// Maps ONE diagnostic. The LINE comes from the mapped span (so <c>#line</c> gives the
+        /// user's file and line), while the COLUMN always comes from the raw span and is then
+        /// pulled back past any injected wrapper on that physical line.
+        ///
+        /// ⚠ A <c>#line</c> directive remaps the LINE and never the COLUMN — Roslyn's own
+        ///   contract, and the reason the two halves of the coordinate are taken from different
+        ///   spans. Using the mapped column here is what produced column 92 for an error that
+        ///   sits at column 35 of the user's own line.
+        /// </summary>
+        private static MappedDiagnostic MapNative(Diagnostic diagnostic, string[] compiledLines)
         {
             var mappedSpan = diagnostic.Location.GetMappedLineSpan();
-            var lineSpan = diagnostic.Location.GetLineSpan();
+            var rawSpan = diagnostic.Location.GetLineSpan();
 
             // If Roslyn found a #line mapping, use it. Otherwise fall back to unmapped.
             bool isMapped = mappedSpan.HasMappedPath;
-            var pos = isMapped ? mappedSpan.StartLinePosition : lineSpan.StartLinePosition;
-            string path = isMapped ? mappedSpan.Path : (lineSpan.Path ?? "Unknown");
+            var pos = isMapped ? mappedSpan.StartLinePosition : rawSpan.StartLinePosition;
+            string path = isMapped ? mappedSpan.Path : (rawSpan.Path ?? "Unknown");
 
             // We use 1-indexed lines/columns for user display
+            int line = pos.Line + 1;
+            int column = rawSpan.StartLinePosition.Character + 1;
+
+            // ⚠ Indexed by the RAW line: compiledLines is the text as compiled, so only the raw
+            //   line number addresses the line that actually carries the injected prefix.
+            int rawLine = rawSpan.StartLinePosition.Line + 1;
+            if (compiledLines != null && rawLine >= 1 && rawLine <= compiledLines.Length)
+                column -= InjectedWrapperShiftAt(compiledLines[rawLine - 1], column);
+
             return new MappedDiagnostic
             {
                 FileName = System.IO.Path.GetFileName(path),
-                Line = pos.Line + 1,
-                Column = pos.Character + 1,
+                Line = line,
+                Column = Math.Max(1, column),
                 ErrorId = diagnostic.Id,
                 Message = diagnostic.GetMessage(),
                 Severity = diagnostic.Severity
@@ -93,14 +125,26 @@ namespace CoreScript.Engine.Core
         }
 
         /// <summary>
-        /// The engine's own wrapper prefixes, injected by
-        /// <c>PipelineTrackingRewriter</c> in front of every tracked call.
+        /// The engine's own prefixes, injected in front of the user's text on the SAME physical
+        /// line: a tracking wrapper around every pipeline call (<c>PipelineTrackingRewriter</c>),
+        /// and the budget check at the head of every loop body (<c>TimeoutRewriter</c>).
         /// </summary>
         private static readonly string[] InjectedWrapperPrefixes =
         {
             "CoreScript.Engine.Globals.ExecutionGlobals.TrackEnumerable(",
             "CoreScript.Engine.Globals.ExecutionGlobals.TrackSingle(",
             "CoreScript.Engine.Globals.ExecutionGlobals.TrackSource(",
+            // ⚠⚠ THE BUDGET CHECK (added 2026-12-05, MEASURED). TimeoutRewriter prepends
+            //   `CheckBudget();` to the first statement of every loop body and block-bodied
+            //   lambda, with NO newline after it — so on that line the user's own code starts
+            //   57 characters late. This entry was missing, which made every diagnostic on an
+            //   injected line report a column 57 too high: a gallery tool with a missing `;` at
+            //   user column 35 reported column 92, one past the end of a 34-character line.
+            //   A column beyond the end of the line is worse than no column — the MCP's caret
+            //   annotator refuses to draw one, so the quoted source line was silently dropped.
+            //   ⚠ It is a STATEMENT, not a call prefix: the trailing `;` is part of the text and
+            //   the user's indentation follows it, so the length subtracted is the whole literal.
+            "CoreScript.Engine.Globals.ExecutionGlobals.CheckBudget();",
         };
 
         /// <summary>
@@ -175,6 +219,11 @@ namespace CoreScript.Engine.Core
         /// The submission AFTER PipelineTrackingRewriter — needed to locate the
         /// injected wrapper prefixes so their length can be subtracted.
         /// </param>
+        /// ⚠ PRELUDE-FREE. This method is handed the rewritten submission WITHOUT the injected
+        /// <c>using</c> lines, so its line array is indexed by the MAPPED (user) line.
+        /// <see cref="MapAndDeduplicate"/> is handed the whole compiled file WITH the prelude and
+        /// indexes by the RAW line instead. Same shift, two different indices — do not unify
+        /// them without moving the prelude with it.
         /// <param name="injectedLines">Lines <c>ReplSessionManager</c> prepends.</param>
         public static List<MappedDiagnostic> MapReplDiagnostics(
             IEnumerable<Diagnostic> diagnostics,
