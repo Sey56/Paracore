@@ -383,6 +383,11 @@ namespace CoreScript.Engine.Globals
             List<string> innerNames = [];
             int eventsSeen = 0;
             int eventsOtherDocument = 0;
+            // ⚠⚠ A rollback REPLAYES DocumentChanged for the same names and ids. CodeRunner's
+            //   dry run already stops counting before its rollback (the 1 -> ×2, 3 -> ×6 defect);
+            //   this capture did not, so EventsSeen and InnerTransactionNames could double on the
+            //   failure path. Same guard, same boundary — one engine, one rule.
+            bool captureEvents = true;
 
             EventHandler<DocumentChangedEventArgs>? handler = null;
             Application? app = null;
@@ -393,6 +398,7 @@ namespace CoreScript.Engine.Globals
                 {
                     handler = (_, args) =>
                     {
+                        if (!captureEvents) return;
                         eventsSeen++;
                         if (!Equals(args.GetDocument(), doc))
                         {
@@ -455,6 +461,11 @@ namespace CoreScript.Engine.Globals
                 Log($"Exception in transaction: {ex.Message}");
                 if (transaction.GetStatus() == TransactionStatus.Started)
                 {
+                    // ⚠ Stop counting BEFORE the rollback. RollBack() replays the same names and
+                    //   ids through DocumentChanged; leaving the capture open doubled every count
+                    //   on the failure path — the same defect CodeRunner's dry run had already
+                    //   fixed. The report must describe the EDIT, not the UNDO of the edit.
+                    captureEvents = false;
                     Log($"Rolling back transaction: {transactionName}");
                     // ⚠ RollBack() also returns a TransactionStatus; discarded deliberately —
                     //   we are already inside the failure path and report the original exception.
