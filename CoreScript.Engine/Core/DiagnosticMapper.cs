@@ -323,15 +323,24 @@ namespace CoreScript.Engine.Core
         /// practically useless. The frame that matters is the caller's own call site.
         /// </para>
         /// <para>
-        /// ⚠⚠ <b>WHICH FRAMES COUNT — the separator is the whole discriminator.</b> A script
-        /// document name never contains a directory separator: the REPL names its submission
-        /// <c>"script"</c> (<c>#line 1 "script"</c>) and the gallery names it after the source
-        /// file (<c>#line 1 "TestScript.cs"</c>). Engine frames always carry an absolute path,
-        /// because they are compiled into <c>CoreScript.Engine.dll</c>:
-        /// <c>in C:\…\ScriptApi.cs:line 102</c>. The pattern below therefore refuses to match a
-        /// document containing a colon — which an absolute Windows path always does at its drive
-        /// letter — and moves on to the next frame. ⚠ Matching ANY <c>file:line</c> instead would
-        /// report <c>ScriptApi.cs:102</c> as if the author had written it.
+        /// ⚠⚠ <b>WHICH FRAMES COUNT — the host, not the path.</b> A frame is the caller's only
+        /// if it is inside a Roslyn SCRIPT submission, and Roslyn names that type
+        /// <c>Submission#0</c>. Measured on all three paths — the REPL, a gallery source run, and
+        /// the compiled-assembly run — the script frame reads
+        /// <c>at Submission#0.&lt;&lt;Initialize&gt;&gt;d__0.MoveNext() in TestScript.cs:line 3</c>.
+        /// Engine frames never are: they belong to <c>CoreScript.Engine.*</c> types.
+        /// <para>
+        /// ⚠⚠ <b>The earlier rule tested the PATH and was wrong (corrected 2026-12-05, measured
+        /// on the INSTALLED build).</b> It refused a document containing a colon, on the premise —
+        /// stated here — that "engine frames always carry an absolute path". They do not: the
+        /// engine is built with a <c>&lt;PathMap&gt;</c>, so its PDB stores
+        /// <c>Paracore\Core\ScriptExecutor.cs</c> and the frame is
+        /// <c>in Paracore\Core\ScriptExecutor.cs:line 19</c> — no colon to refuse. Measured live:
+        /// a script that threw at line 2 was reported as <b>"at your line 19"</b>, an accusation
+        /// against a line the caller never wrote. The submission test cannot be defeated by a
+        /// build setting, because it is a property of the HOST rather than of a file name.
+        /// ⚠ If Roslyn ever renames the submission type this returns empty — no line, which is
+        /// safe — instead of a wrong line, which is not.
         /// </para>
         /// <para>
         /// ⚠ <b>Never throws.</b> This runs inside the failure path; an exception here would
@@ -352,9 +361,16 @@ namespace CoreScript.Engine.Core
                     if (frame.Length == 0)
                         continue;
 
+                    // ⚠⚠ See the note above: the discriminator is the SUBMISSION, never the shape
+                    //   of the document name. An empty document (`in :line 2`) is still the
+                    //   caller's frame and must be accepted — refusing it is what let the engine's
+                    //   own line be reported instead.
+                    if (frame.IndexOf("Submission#", StringComparison.Ordinal) < 0)
+                        continue;
+
                     var m = System.Text.RegularExpressions.Regex.Match(
                         frame,
-                        @"in\s+(?<doc>[^:\r\n]+):\s*line\s+(?<line>\d+)",
+                        @"in\s+(?<doc>.*?):\s*line\s+(?<line>\d+)\s*$",
                         System.Text.RegularExpressions.RegexOptions.IgnoreCase);
                     if (!m.Success)
                         continue;
