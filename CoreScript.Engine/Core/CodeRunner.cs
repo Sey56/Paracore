@@ -782,8 +782,17 @@ namespace CoreScript.Engine.Core
                 if (!string.IsNullOrEmpty(committed))
                     errorDetails.Add(committed);
 
-                var failureResult = ExecutionResult.Failure($"❌ {message}", context.PrintLog.ToArray());
-                failureResult.ErrorMessage = $"❌ {message}";
+                // ⚠⚠ SOME ENGINE EXCEPTIONS ALREADY OPEN WITH ❌ — measured live 2026-12-05, a
+                //   sandbox refusal rendered as "❌ ❌ REFUSED BY THE SCRIPT SANDBOX …". Prefixing
+                //   unconditionally is how that happens. The old code only ever set ErrorMessage
+                //   when there were details, so the double prefix was hidden on most failures;
+                //   setting it always made it visible, which is how it was found.
+                string prefixed = message.StartsWith("❌", StringComparison.Ordinal)
+                    ? message
+                    : "❌ " + message;
+
+                var failureResult = ExecutionResult.Failure(prefixed, context.PrintLog.ToArray());
+                failureResult.ErrorMessage = prefixed;
                 failureResult.ErrorDetails = errorDetails.ToArray();
                 failureResult.ScriptName = topLevelScriptName;
                 return failureResult;
