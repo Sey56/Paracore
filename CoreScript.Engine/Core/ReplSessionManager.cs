@@ -235,8 +235,8 @@ namespace CoreScript.Engine.Core
                 //   ⚠⚠ And the envelope made the SAME script behave differently on the two
                 //   channels — measured live 2026-12-05 with one script, both channels: the REPL
                 //   answered "↩ ROLLED BACK — The model is unchanged", the gallery answered
-                //   "⚠ PARTIAL RESULT … STILL IN THE MODEL". Both were truthful, but only because
-                //   they were describing different engines. One engine now runs both.
+                //   "⚠ COMMITTED WORK REMAINS … STILL IN THE MODEL". Both were truthful, but only
+                //   because they were describing different engines. One engine now runs both.
                 //
                 //   The reporting gap is closed by the LEDGER instead: `Tx` records what this run
                 //   actually committed, and the failure path below prints it. That is honest on
@@ -544,9 +544,11 @@ namespace CoreScript.Engine.Core
                 // A compile error means NOTHING executed: nothing to undo, and nothing for the
                 // ledger to report — it stays empty because no transaction ever began.
                 var mapped = DiagnosticMapper.MapReplDiagnostics(cex.Diagnostics, code, InjectedPreludeLines);
-                string message = mapped.Count > 0
+                string detail = mapped.Count > 0
                     ? string.Join(Environment.NewLine, mapped.Select(m => m.ToString()))
                     : cex.Message;
+                string message = DiagnosticMapper.WithFailureMarker(
+                    "Compilation Failed:" + Environment.NewLine + detail);
                 FileLogger.LogError($"[REPL] Compile error: {message}");
                 return (false, string.Empty, message, new List<string>());
             }
@@ -588,6 +590,8 @@ namespace CoreScript.Engine.Core
                              + " call and still throw, so THE MODEL MAY HAVE CHANGED. Verify before continuing"
                              + " — and wrap raw Revit API writes in Transact(\"…\", () => …).";
                 }
+
+                message = DiagnosticMapper.WithFailureMarker(message);
 
                 FileLogger.LogError($"[REPL] Error location: {(string.IsNullOrEmpty(where) ? "<no script frame>" : where.Trim())}");
                 FileLogger.LogError($"[REPL] Committed before the failure: {(string.IsNullOrEmpty(committed) ? "<nothing>" : committed.Trim())}");

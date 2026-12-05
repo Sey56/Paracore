@@ -248,11 +248,11 @@ namespace CoreScript.Engine.Globals
         ///
         /// <para>
         /// <b>Why this exists.</b> A <c>Transact</c> is all-or-nothing on its own, and that is
-        /// correct — a failure inside it rolls back and reports. But a SCRIPT is not one
-        /// transaction: two <c>Transact</c> calls, the second throws, and the first is committed
-        /// and stays. The caller then reads "❌ …" and has no way to learn that half the work
-        /// landed. That is not corruption; it is a partial result reported as a total failure —
-        /// the same class of defect as a dry run that reports 0 because it measured nothing.
+        /// correct — a failure inside it rolls back completely. But a SCRIPT is not one
+        /// transaction: two <c>Transact</c> calls, the second throws, and the first committed
+        /// work stays. The caller then reads "❌ …" and has no way to learn that the earlier
+        /// successful transaction is still in the model. That is not a partial transaction;
+        /// it is committed work reported as a total failure.
         /// </para>
         /// <para>
         /// ⚠ Reset by <c>ExecutionGlobals.SetContext</c> — once per submission, on BOTH funnels.
@@ -285,8 +285,8 @@ namespace CoreScript.Engine.Globals
         }
 
         /// <summary>
-        /// One paragraph naming what this run had already committed, or empty when it had
-        /// committed nothing.
+        /// One paragraph naming successful transactions this run had already committed before
+        /// a later failure, or empty when none committed.
         /// ⚠ Callers must NOT print this for a DRY RUN — that run is rolled back, so its commits
         /// are not in the model and the paragraph would be a lie.
         /// </summary>
@@ -305,10 +305,11 @@ namespace CoreScript.Engine.Globals
                 names.Add(entry.Name);
             }
 
-            return "⚠ PARTIAL RESULT — this run had ALREADY COMMITTED " + ledger.Count
-                 + " transaction(s) before it failed: " + added + " added, " + modified
-                 + " modified, " + deleted + " deleted. Those changes are STILL IN THE MODEL —"
-                 + " a Transact is all-or-nothing on its own, not for the whole script."
+            return "⚠ COMMITTED WORK REMAINS — " + ledger.Count
+                 + " transaction(s) committed successfully before the later failure: "
+                 + added + " added, " + modified + " modified, " + deleted
+                 + " deleted. Those changes are STILL IN THE MODEL. A failed Transact rolls"
+                 + " back completely; the script as a whole is not a transaction."
                  + Environment.NewLine + "   Committed: " + string.Join(", ", names);
         }
 

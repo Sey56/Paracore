@@ -13,6 +13,19 @@ namespace CoreScript.Engine.Core
     /// </summary>
     public class DiagnosticMapper
     {
+        /// <summary>
+        /// Adds the single failure marker shared by the REPL and gallery channels.
+        /// Some engine exceptions already open with ❌, so prefixing unconditionally
+        /// produces "❌ ❌ …" — a fault measured live 2026-12-05.
+        /// </summary>
+        public static string WithFailureMarker(string message)
+        {
+            if (string.IsNullOrEmpty(message)) return message;
+            return message.StartsWith("❌", StringComparison.Ordinal)
+                ? message
+                : "❌ " + message;
+        }
+
         private class LineMapping
         {
             public int CombinedLineNumber { get; set; }
