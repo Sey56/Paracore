@@ -10,7 +10,7 @@
 
     WHAT IT IS NOT: any tool. There is no takeoff, no finishing, no BOQ, no aluminium, no tiling.
     The SDK is the machine that makes artifacts; the artifacts stay private. That is the same line
-    as `CoreScript.Engine` being free while `paracore-takeoff` is not.
+    as `CoreScript.Engine` being free while `paras-takeoff` is not.
 
     ⚠ IT SHIPS IN THE ADD-IN FOLDER, NOT IN EACH PACK.
     `Paracore.Shim.IsolatedLoadContext.Load` probes the add-in folder FIRST (step 1) before the pack

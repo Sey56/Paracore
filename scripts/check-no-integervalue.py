@@ -33,10 +33,10 @@ WORKSPACE = Path(__file__).resolve().parents[2]  # <root>/paracore/scripts/x.py 
 # (label, relative root, glob, minimum files, recursive, excluded path parts)
 ROOTS = [
     ("engine",            "paracore/CoreScript.Engine",                  "*.cs",                 50, True,  ("bin", "obj")),
-    ("takeoff checkers",  "paracore-takeoff/checker",                    "CHK-*.cs",              9, False, ()),
-    ("checker probe",     "paracore-takeoff/checker/_chkprobe",          "Probe.cs",              1, False, ()),
-    ("takeoff snapshot",  "paracore-takeoff/takeoff",                    "snapshot.cs",           1, False, ()),
-    ("takeoff Docs",      "paracore-takeoff/Docs",                       "*.cs",                 10, False, ()),
+    ("takeoff checkers",  "paras-takeoff/checker",                    "CHK-*.cs",              9, False, ()),
+    ("checker probe",     "paras-takeoff/checker/_chkprobe",          "Probe.cs",              1, False, ()),
+    ("takeoff snapshot",  "paras-takeoff/takeoff",                    "snapshot.cs",           1, False, ()),
+    ("takeoff Docs",      "paras-takeoff/Docs",                       "*.cs",                 10, False, ()),
     ("family template",   "paracore-family/skills/family-authoring",     "build-template.cs",     1, False, ()),
     ("gallery scripts",   "paracore-gallery",                            "*.cs",                 10, True,  ("bin", "obj")),
 ]

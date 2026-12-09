@@ -359,7 +359,7 @@ def _build_parameter_dict(p, parse_value: bool = False) -> dict:
 #   ⚠⚠ CONSISTENCY IS THE REQUIREMENT (operator, 2026-10-25: "whatever you implement, it
 #     must be consistent across all MCP"). This file is the ONE home for the policy and
 #     gen / model / family / forge all import it — so there is no second copy to drift.
-#     ⚠ paracore-takeoff is EXEMPT BY SOURCE, not by omission: it sends `takeoff_mcp` /
+#     ⚠ paras-takeoff is EXEMPT BY SOURCE, not by omission: it sends `takeoff_mcp` /
 #     `takeoff_export`, which never contain AGENT_SOURCE_MARKER, so its calls are never
 #     capped and its explicit 180 s exports are untouched. That is correct — takeoff runs
 #     deterministic takeoff methods, never agent-generated code, so no gate can appear.

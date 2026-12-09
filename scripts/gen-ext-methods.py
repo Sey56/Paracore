@@ -25,7 +25,7 @@ WHY THIS EXISTS
 
 THE PACK RULE
     The generic engine declares the methods EVERY client gets. A specialist repo may add
-    its OWN extension methods through a `pack/` — `paracore-takeoff` is the only one today.
+    its OWN extension methods through a `pack/` — `paras-takeoff` is the only one today.
     A pack repo's index is generated the same way, from ITS source, by `--pack <repo>`.
     See MASTER_SYSTEM_SPEC.md ("The PACK rule").
 

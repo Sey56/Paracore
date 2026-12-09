@@ -1,7 +1,7 @@
 """Cross-check the MCP instruction surfaces against the engine's ACTUAL public members.
 
 WHY THIS EXISTS
-    paracore-gen and paracore-takeoff never load CoreScript.Engine — they reach Revit
+    paracore-gen and paras-takeoff never load CoreScript.Engine — they reach Revit
     over gRPC. Their coupling to the engine is therefore *documentation*: prompt and
     skill files that TELL the AI which methods to emit. A method retired in the engine
     but still named in a prompt is invisible to the compiler and to every build — the
@@ -60,7 +60,7 @@ sys.path.insert(0, str(PARACORE / "scripts"))
 from mcp_core_locator import CORE as _CORE_PATH  # noqa: E402
 
 MCP = Path(_CORE_PATH)
-TAKEOFF = Path(r"C:\Users\seyou\Paracore\paracore-takeoff") / "takeoff"
+TAKEOFF = Path(r"C:\Users\seyou\Paracore\paras-takeoff") / "takeoff"
 
 # ---- 1. engine public members ------------------------------------------------
 # The engine exposes FOUR different declaration shapes, and a pattern that handles

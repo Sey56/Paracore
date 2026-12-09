@@ -181,7 +181,7 @@
       "args": [],
       "runs": "auto",
       "timeout": 60,
-      "protects": "Every write-capable MCP (gen / model / family via COMMON_RULES, forge via its own instructions + verification prompt/skill) teaches BOTH channels of a Revit failure: the blocking modal the Dialog Watcher reports, and the persistent reviewable warning that can be non-blocking or have no dialog at all and must be read with Doc.GetWarnings(). Also pins the baseline/delta recipe, the no-suppression rule, the verified ElementId.Value accessor, and paracore-takeoff's exclusion. An empty scan FAILS; --prove-teeth proves the anchors bite.",
+      "protects": "Every write-capable MCP (gen / model / family via COMMON_RULES, forge via its own instructions + verification prompt/skill) teaches BOTH channels of a Revit failure: the blocking modal the Dialog Watcher reports, and the persistent reviewable warning that can be non-blocking or have no dialog at all and must be read with Doc.GetWarnings(). Also pins the baseline/delta recipe, the no-suppression rule, the verified ElementId.Value accessor, and paras-takeoff's exclusion. An empty scan FAILS; --prove-teeth proves the anchors bite.",
       "known_red": null
     },
     {
@@ -419,8 +419,8 @@
     },
     {
       "id": "takeoff-boq-checks",
-      "path": "paracore-takeoff/scripts/boq_offline_checks.py",
-      "cwd": "paracore-takeoff",
+      "path": "paras-takeoff/scripts/boq_offline_checks.py",
+      "cwd": "paras-takeoff",
       "python": "takeoff",
       "args": [],
       "runs": "manual",
@@ -431,8 +431,8 @@
     },
     {
       "id": "takeoff-rates",
-      "path": "paracore-takeoff/scripts/verify_rates.py",
-      "cwd": "paracore-takeoff",
+      "path": "paras-takeoff/scripts/verify_rates.py",
+      "cwd": "paras-takeoff",
       "python": "takeoff",
       "args": [],
       "runs": "manual",
@@ -454,8 +454,8 @@
     },
     {
       "id": "takeoff-full-export",
-      "path": "paracore-takeoff/scripts/full_export_check.py",
-      "cwd": "paracore-takeoff",
+      "path": "paras-takeoff/scripts/full_export_check.py",
+      "cwd": "paras-takeoff",
       "python": "takeoff",
       "args": [],
       "runs": "manual",

@@ -61,7 +61,7 @@ VENVS = {
     "gen": "paracore-gen/mcp-build/.venv/Scripts/python.exe",
     "family": "paracore-family/mcp-build/.venv/Scripts/python.exe",
     "model": "paracore-model/mcp-build/.venv/Scripts/python.exe",
-    "takeoff": "paracore-takeoff/mcp-build/.venv/Scripts/python.exe",
+    "takeoff": "paras-takeoff/mcp-build/.venv/Scripts/python.exe",
     "forge": "paracore-forge/.venv/Scripts/python.exe",
 }
 

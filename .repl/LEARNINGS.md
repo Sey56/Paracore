@@ -117,7 +117,7 @@ params are ≤ 0.
 ## Open questions for the ParacoreAluminum rewrite
 
 1. **License gate — RESOLVED (2026-09-23).** See "TakeOff Enterprise sign-in" below:
-   `paracore-takeoff.exe` (48 curated tools) is signed in and runs everything with
+   `paras-takeoff.exe` (48 curated tools) is signed in and runs everything with
    `license_tier="enterprise"`; `paracore-gen.exe` stays free-tier BY DESIGN, so
    `GetDwaScheduleRows()` remains 🔒 there. Panel sign-in does NOT affect the MCP path.
 2. **dynamic vs reflection for rows.** `foreach (dynamic r in rows)` COMPILES in the
@@ -142,7 +142,7 @@ Signed in as seyoumhgs@gmail.com, session expires **2026-10-23**.
 
 **Tooling (this repo, .repl\):**
 - `takeoff_signin.py` — connects to
-  `%APPDATA%\paracore-data\mcp-servers\paracore-takeoff.exe`, prints account_status
+  `%APPDATA%\paracore-data\mcp-servers\paras-takeoff.exe`, prints account_status
   before/after and calls `sign_in` (blocks ≤180 s while the browser flow completes).
 - `takeoff_call.py <tool> [args.json] [--out file]` — generic caller for any of the
   48 takeoff tools; `takeoff_call.py list` prints all tool names.
@@ -158,7 +158,7 @@ Signed in as seyoumhgs@gmail.com, session expires **2026-10-23**.
   → `__license_tier__` parameter → `CodeRunner.Execute` sets it before compiling.
 - `paracore-gen.exe` (generalist) never sends a tier → always free. Signing into the
   Paracore panel in Revit does NOT change this — the REPL path ignores panel auth.
-- `paracore-takeoff.exe` gates on the cloud session, then forwards
+- `paras-takeoff.exe` gates on the cloud session, then forwards
   `license_tier="enterprise"` on every `_execute` — but exposes ONLY its 48 curated
   tools (no raw code execution). `GetDwaScheduleRows` is not among them.
 - ⇒ Arbitrary enterprise code (e.g. live probe of `GetDwaScheduleRows`) = desktop app

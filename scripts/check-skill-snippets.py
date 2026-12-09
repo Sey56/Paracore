@@ -556,12 +556,12 @@ def build_source(fences):
 def pack_dlls():
     """Every sibling repo's BUILT pack assembly — the extension methods a pack-bearing skill teaches.
 
-    ⚠⚠ WHY THIS EXISTS. `paracore-takeoff`'s skills document the takeoff PACK's own methods
+    ⚠⚠ WHY THIS EXISTS. `paras-takeoff`'s skills document the takeoff PACK's own methods
     (`AuditClashes`, `ClearClashHelpers`, `AuditNarrowBays`, `MergeNarrowBays`,
-    `PurgeGhostMembers`, `RemoveMullionlessSegments`). Those live in `Paracore.TakeOff.dll`, which
+    `PurgeGhostMembers`, `RemoveMullionlessSegments`). Those live in `Paras.TakeOff.dll`, which
     the pack LOADS into the engine at runtime — they are NOT in `CoreScript.Engine.dll`. Compiling
     them against the engine alone therefore yields **12 CS1061 that are a MISSING REFERENCE, not a
-    defect in the skill** (measured 2026-10-13, `paracore-takeoff/skills/takeoff-reference`).
+    defect in the skill** (measured 2026-10-13, `paras-takeoff/skills/takeoff-reference`).
 
     ⚠ A gate that reports its OWN harness limitation as a fatal API error is a gate people learn to
     ignore — which is worse than no gate (rule 3). Resolving the pack is the fix, and it is the

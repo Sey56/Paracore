@@ -12,7 +12,7 @@ WHY THIS EXISTS
         and is loaded by `@grpc/proto-loader`, so it cannot simply point at `../protos` on a
         user's machine. A copy CAN drift, and it did: found on 2026-10-09 at three fields and
         three months behind the authority.
-      * the five MCP repos (`paracore-gen` / `paracore-forge` / `paracore-takeoff` /
+      * the five MCP repos (`paracore-gen` / `paracore-forge` / `paras-takeoff` /
         `paracore-model` / `paracore-family`) — each USED to check in a GENERATED
         `corescript_pb2*.py`. None had a generator script, so regenerating was an undocumented
         manual step, and the only script that did regenerate stubs wrote them into

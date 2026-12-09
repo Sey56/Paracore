@@ -19,7 +19,7 @@ shared core's `COMMON_RULES`:
   * `paracore-forge/forge_server.py` `instructions=` literal + the verification
     prompt/skill -> forge.
 
-`paracore-takeoff` is deliberately EXCLUDED: it is a deterministic, read-only
+`paras-takeoff` is deliberately EXCLUDED: it is a deterministic, read-only
 quantity server with no code execution, builds its own `FastMCP`, and takes
 neither COMMON_RULES nor the shared skills. This gate asserts that exclusion so
 the rule cannot be copied into it by accident.
@@ -43,7 +43,7 @@ REQUIRED = {
     "forge": "paracore-forge/forge_server.py",
     "forge_prompt": "paracore-forge/forge_core/prompts/verification.md",
     "forge_skill": "paracore-forge/skills/verification/SKILL.md",
-    "takeoff": "paracore-takeoff/takeoff/takeoff_server.py",
+    "takeoff": "paras-takeoff/takeoff/takeoff_server.py",
 }
 
 # The rule ITSELF, not just a heading: a rewrite that keeps the heading but drops
