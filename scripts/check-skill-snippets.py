@@ -558,7 +558,7 @@ def pack_dlls():
 
     ⚠⚠ WHY THIS EXISTS. `paras-takeoff`'s skills document the takeoff PACK's own methods
     (`AuditClashes`, `ClearClashHelpers`, `AuditNarrowBays`, `MergeNarrowBays`,
-    `PurgeGhostMembers`, `RemoveMullionlessSegments`). Those live in `Paras.TakeOff.dll`, which
+    `PurgeGhostMembers`, `RemoveMullionlessSegments`). Those live in `Paracore.TakeOff.dll`, which
     the pack LOADS into the engine at runtime — they are NOT in `CoreScript.Engine.dll`. Compiling
     them against the engine alone therefore yields **12 CS1061 that are a MISSING REFERENCE, not a
     defect in the skill** (measured 2026-10-13, `paras-takeoff/skills/takeoff-reference`).
