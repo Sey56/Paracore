@@ -435,13 +435,13 @@ namespace CoreScript.Engine.Globals
             }
 
             // ⚠⚠⚠ A PACK IS A PRODUCT, NOT A TYPO (2026-11-09, operator report: "the
-            //   paracore-takeoff connector used to work without any problems whatsoever").
+            //   paras-takeoff connector used to work without any problems whatsoever").
             //   The strict throw above is a contract for the code a PERSON or AGENT writes —
             //   "Base Offset" on a Door must not read as 0. It is the WRONG contract for a
             //   pack, because a pack ships its own fallbacks and therefore PROBES names whose
             //   absence is the normal answer:
-            //       paracore-takeoff: sym.GetNum("b", "m")            // rebar/precast width
-            //       paracore-takeoff: el.GetStr("Structural Material") // only structural cats
+            //       paras-takeoff: sym.GetNum("b", "m")            // rebar/precast width
+            //       paras-takeoff: el.GetStr("Structural Material") // only structural cats
             //   Measured live on the villa model (2026-11-09): HasParam("b")=false on Structural
             //   Foundations, HasParam("Structural Material")=false on Doors AND Ceilings. With
             //   the throw reaching them, export_collect_all finished with `sections done: []`

@@ -7,7 +7,7 @@ namespace CoreScript.Engine.Globals
     ///
     /// The engine is free and knows nothing about any Pro feature, but every script it
     /// compiles begins with a fixed block of `using static` directives naming
-    /// <see cref="ScriptApi"/>. A Pro pack such as Paracore.TakeOff cannot add members to
+    /// <see cref="ScriptApi"/>. A Pro pack such as Paras.TakeOff cannot add members to
     /// <see cref="ScriptApi"/> — a `partial class` cannot span assemblies — so instead the
     /// pack ANNOUNCES its own script-facing type here, and the engine appends one further
     /// `using static` to every script it compiles. The dependency points outward: a pack

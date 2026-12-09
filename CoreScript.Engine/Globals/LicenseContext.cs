@@ -38,14 +38,14 @@ namespace CoreScript.Engine.Globals
         /// True when the Pro bits are physically present in this process.
         ///
         /// ⚠ Deliberately an EXPLICIT announcement, never a scan of the loaded assemblies
-        /// for one named "Paracore.TakeOff". A display string is a routing key, not a label:
+        /// for one named "Paras.TakeOff". A display string is a routing key, not a label:
         /// a rename would not error, it would silently open every gate.
         /// </summary>
         private static bool ProBitsPresent => _proBuildRegistered || _legacyProEngine;
 
         /// <summary>
         /// Announces that a Pro artifact is loaded in this process — the Pro add-in, or a
-        /// Pro pack such as Paracore.TakeOff. Call it from the artifact's own module
+        /// Pro pack such as Paras.TakeOff. Call it from the artifact's own module
         /// initializer, so the flag is set exactly when the Pro bits are, with no
         /// coordination from the host and no dependency on any Pro type living inside the
         /// engine. Idempotent, and safe to call from any thread.

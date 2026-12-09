@@ -207,7 +207,7 @@ namespace Paracore.Addin.App
         /// <c>PushButtonData</c> in one panel, so ten tools read as ten identical big buttons.
         ///
         /// ⚠⚠ Every button must name the SHIM, never the pack's assembly. Revit resolves a
-        /// button's assembly into the DEFAULT load context, so pointing at Paracore.TakeOff.dll
+        /// button's assembly into the DEFAULT load context, so pointing at Paras.TakeOff.dll
         /// would load a SECOND copy of the pack there — and a second engine with it — while the
         /// copy the REPL actually reads keeps running in the isolated context. A dialog would
         /// then write settings the running engine never sees. (The same reason "make takeoff a

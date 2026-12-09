@@ -220,7 +220,7 @@ namespace Paracore.Shim
     //
     //  ⚠⚠ WHY THIS EXISTS. A pack-contributed button must NOT name the pack's own
     //  assembly. Revit resolves a button's assembly into the DEFAULT context, so a
-    //  button pointing at Paracore.TakeOff.dll would load a SECOND copy of the pack
+    //  button pointing at Paras.TakeOff.dll would load a SECOND copy of the pack
     //  there — and, with it, a second engine. The copy Revit ran would register into
     //  statics the REPL never reads, so a dialog would write settings the running
     //  engine ignores. This is also why "make takeoff a second add-in" is the wrong

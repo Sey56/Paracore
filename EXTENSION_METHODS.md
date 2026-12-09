@@ -155,7 +155,7 @@ whose absence is the normal answer — `sym.GetNum("b", "m")` for a rebar width,
 `el.GetStr("Structural Material")` which only structural categories declare. When the read comes
 from a **pack assembly** (one that implements `IParacorePack`), the engine keeps the older,
 released contract: it warns and returns `""` / `0` instead of throwing. Verified 2026-11-09:
-with the throw reaching them, `paracore-takeoff`'s export finished with **zero** collected sections
+with the throw reaching them, `paras-takeoff`'s export finished with **zero** collected sections
 and five sections died on their first element, because `HasParam("b")` is `false` on Structural
 Foundations and `HasParam("Structural Material")` is `false` on Doors and Ceilings. A script still
 throws for both, which is the point: `GetNum("Base Offset")` on a Door is a mistake, and a typo in
