@@ -423,7 +423,7 @@ wall.ReflectionMethods().Table()      // all C# methods on Wall (public, not Obj
 wall.BuiltInParams().Table()          // built-in parameters with current values
 wall.InstanceParams().Table()         // instance parameters: Name, Storage, Value
 wall.TypeParams().Table()             // type parameters on the element's family type
-wall.CombinedParams().Table()         // instance + type + native properties, separated by scope
+wall.CombinedParams().Table()         // this element's own scope + native: type element → Type rows, instance → Instance rows
 wall.ParamsDict()                     // Dictionary<string,string> of all params
 wall.NativeProperties()               // Category, Level, Workset, etc.
 ```
@@ -1328,7 +1328,7 @@ Called on an element or a collection: `GetElements("Walls").WhereParam(...)`. Th
 
 ### A.2 Global `ScriptApi` surface — no prefix
 
-**67 members · 55 distinct names · 5 source files.**
+**72 members · 59 distinct names · 6 source files.**
 
 Called bare, without a receiver: `Doc`, `GetElements<Wall>()`, `Transact(...)`. ⚠ These are NOT extension methods — the `this` test does not see them, which is why this half of the reference used to drift on its own.
 
@@ -1353,6 +1353,16 @@ Called bare, without a receiver: `Doc`, `GetElements<Wall>()`, `Transact(...)`. 
 | `Checkpoints` | `IReadOnlyList<Checkpoint> Checkpoints()` |
 | `DropCheckpoint` | `bool DropCheckpoint(string name)` |
 | `RollbackTo` | `BatchReport RollbackTo(string name, bool confirm = false)` |
+
+#### `Globals/ScriptApi.Families.cs`
+
+| Member | Signature |
+| --- | --- |
+| `Roots` | `IReadOnlyList<string> Roots` |
+| `Find` | `string[] Find(string? pattern = null, int max = 60)` |
+| `Load` | `Family Load(string path)` |
+| `Symbol` | `FamilySymbol Symbol(Family family, string? typeName = null)` |
+| `Resolve` | `string Resolve(string path)` |
 
 #### `Globals/ScriptApi.Files.cs`
 

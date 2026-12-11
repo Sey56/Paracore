@@ -423,7 +423,7 @@ wall.ReflectionMethods().Table()      // all C# methods on Wall (public, not Obj
 wall.BuiltInParams().Table()          // built-in parameters with current values
 wall.InstanceParams().Table()         // instance parameters: Name, Storage, Value
 wall.TypeParams().Table()             // type parameters on the element's family type
-wall.CombinedParams().Table()         // instance + type + native properties, separated by scope
+wall.CombinedParams().Table()         // this element's own scope + native: type element → Type rows, instance → Instance rows
 wall.ParamsDict()                     // Dictionary<string,string> of all params
 wall.NativeProperties()               // Category, Level, Workset, etc.
 ```

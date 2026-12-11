@@ -192,7 +192,7 @@ suffix**. Charts: `.Table()`, `.BarGraph()`, `.PieGraph()`, `.LineGraph()`.
 ## Diagnostics
 
 ```csharp
-el.CombinedParams().Table()      // instance + type + native, with Scope | Name | Storage | Value
+el.CombinedParams().Table()      // this element's scope + native: type → Type rows, instance → Instance rows
 el.Peek()                        // every parameter, side by side — the forensic view
 el.InstanceParams().Table()      // instance only
 el.TypeParams().Table()          // type only

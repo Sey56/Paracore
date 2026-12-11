@@ -145,14 +145,29 @@ namespace CoreScript.Engine.Globals
         }
 
         /// <summary>
-        /// Gets both instance and type parameters with Scope headers, plus Native Properties.
+        /// Gets the parameters that BELONG TO THIS ELEMENT'S SCOPE, plus Native Properties.
+        /// <para>⚠⚠ One scope only, never both. A type element emits its TYPE parameters; an
+        ///   instance emits its INSTANCE parameters. The caller's collection spelling already
+        ///   decided the scope — `GetElements&lt;FloorType&gt;()` and `GetElements("WallType")`
+        ///   are type elements, while `GetElements&lt;Floor&gt;()`, `GetElements("Floors")`,
+        ///   `GetElements&lt;FamilyInstance&gt;("Doors")`, `GetElements&lt;FamilySymbol&gt;("Doors")`
+        ///   and `GetElements("Doors")` yield instances or symbols accordingly. Emitting both
+        ///   scopes duplicated every row on an ElementType (GetElementType() returns itself),
+        ///   and mixed a Floor instance's "Thickness" with its type's "Default Thickness".
+        ///   Measured 2026-12-11, FloorType 339 / Floor 362453 / door 359614.</para>
         /// <para>⚠ <see cref="SchemaRows"/> — see the note on BuiltInParams.</para>
         /// </summary>
         public static SchemaRows CombinedParams(this Element e)
         {
             if (e == null) return new SchemaRows(null);
-            var inst = e.InstanceParams().Select(p => { dynamic dp = p; return (object)new { Scope = "Instance", Name = (string)dp.Name, Storage = (string)dp.Storage, Value = (string)dp.Value }; });
-            var type = e.TypeParams().Select(p => { dynamic dp = p; return (object)new { Scope = "Type", Name = (string)dp.Name, Storage = (string)dp.Storage, Value = (string)dp.Value }; });
+
+            bool isType = e is ElementType;
+            var inst = isType
+                ? Enumerable.Empty<object>()
+                : e.InstanceParams().Select(p => { dynamic dp = p; return (object)new { Scope = "Instance", Name = (string)dp.Name, Storage = (string)dp.Storage, Value = (string)dp.Value }; });
+            var type = isType
+                ? e.TypeParams().Select(p => { dynamic dp = p; return (object)new { Scope = "Type", Name = (string)dp.Name, Storage = (string)dp.Storage, Value = (string)dp.Value }; })
+                : Enumerable.Empty<object>();
             var native = e.NativeProperties().Select(p => { dynamic dp = p; return (object)new { Scope = "Native", Name = (string)dp.Property, Storage = "Property", Value = (string)dp.Value }; });
             return new SchemaRows(native.Concat(inst).Concat(type));
         }
