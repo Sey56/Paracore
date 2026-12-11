@@ -143,16 +143,15 @@ namespace CoreScript.Engine.Core
                 if (type == null)
                     throw new InvalidOperationException($"Metadata type '{ParameterEnumName}' not found.");
 
-                string[] enumNames = type.GetMembers()
+                IFieldSymbol[] fields = type.GetMembers()
                     .OfType<IFieldSymbol>()
                     .Where(f => f.HasConstantValue)
-                    .Select(f => f.Name)
                     .ToArray();
 
                 string[] prefixes = PrefixesFor(key);
-                var items = enumNames
-                    .Where(n => prefixes.Any(p => n.StartsWith(p, StringComparison.Ordinal)))
-                    .Select(n => DisplayName(n, prefixes))
+                var items = fields
+                    .Where(f => prefixes.Any(p => f.Name.StartsWith(p, StringComparison.Ordinal)))
+                    .Select(f => RealName(f, prefixes))
                     .Where(n => !string.IsNullOrEmpty(n))
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
@@ -208,9 +207,45 @@ namespace CoreScript.Engine.Core
         }
 
         /// <summary>
-        /// WALL_UNCONNECTED_HEIGHT -> "Unconnected Height". This is the spelling
-        /// GetStr/GetNum/WhereParam accept: Engine resolves names back through
-        /// BuiltInParameter with name.Replace(" ", "_").ToUpperInvariant().
+        /// Preferred name for a built-in parameter, read from the XML documentation
+        /// that ships beside RevitAPI.dll. Revit's own docs carry the real display
+        /// name in quotes — <c>FLOOR_ATTR_THICKNESS_PARAM</c> is documented as
+        /// "Thickness", not as "Attr Thickness Param". That quoted spelling is what
+        /// GetStr / WhereParam resolve through LookupParameter, so offering the
+        /// enum-derived spelling is a suggestion that cannot work.
+        ///
+        /// No Revit document, licence or process is involved: Roslyn reads the XML
+        /// from the MetadataReference built by ScriptReferenceProvider. Falls back
+        /// to the enum-derived name when a member has no documentation (shared
+        /// parameters and some third-party BIPs), so the list never shrinks.
+        /// </summary>
+        private static string RealName(IFieldSymbol field, string[] prefixes)
+        {
+            string xml = field.GetDocumentationCommentXml();
+            if (!string.IsNullOrEmpty(xml))
+            {
+                // GetDocumentationCommentXml() returns the whole <member> element,
+                // whose name="F:..." attribute is quoted too — read the summary only.
+                int s = xml.IndexOf("<summary>", StringComparison.OrdinalIgnoreCase);
+                int e = s < 0 ? -1 : xml.IndexOf("</summary>", s, StringComparison.OrdinalIgnoreCase);
+                if (s >= 0 && e > s)
+                {
+                    string summary = xml.Substring(s + "<summary>".Length, e - s - "<summary>".Length);
+                    int open = summary.IndexOf('"');
+                    int close = open < 0 ? -1 : summary.IndexOf('"', open + 1);
+                    if (open >= 0 && close > open)
+                    {
+                        string name = summary.Substring(open + 1, close - open - 1).Trim();
+                        if (name.Length > 0) return name;
+                    }
+                }
+            }
+            return DisplayName(field.Name, prefixes);
+        }
+
+        /// <summary>
+        /// Enum-derived fallback name, used only when the XML documentation has no
+        /// quoted display name for the member.
         /// </summary>
         private static string DisplayName(string enumName, string[] prefixes)
         {

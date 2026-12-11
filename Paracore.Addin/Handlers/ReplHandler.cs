@@ -16,10 +16,14 @@ namespace Paracore.Addin.Handlers
         private readonly RevitContext _revitContext;
         private readonly IReplCompletionCatalog _completionCatalog;
 
-        public ReplHandler(RevitContext revitContext, ContextHandler contextHandler)
+        public ReplHandler(RevitContext revitContext)
         {
             _revitContext = revitContext;
-            _completionCatalog = new ReplCompletionCatalog(contextHandler);
+            // Completion must never touch the document — not here, not through a
+            // bridge. Names come from RevitAPI.dll metadata + its XML docs, which
+            // the desktop and the ribbon REPL both read without Revit. Revit is
+            // for execution only.
+            _completionCatalog = new ReplMetadataCatalog();
         }
 
         private UIApplication? _uiApp => _revitContext.UIApplication;
