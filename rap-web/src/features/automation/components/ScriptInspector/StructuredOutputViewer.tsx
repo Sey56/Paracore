@@ -25,6 +25,8 @@ interface StructuredOutputViewerProps {
   selectedScript: Script | null;
   executionResult: ExecutionResult | null;
   isHeaderPortalTarget?: boolean;
+  /** Lets the OutputPanel Copy button delegate to this viewer's filter-aware handler. */
+  onRegisterCopy?: (handler: () => void) => void;
 }
 
 const MAX_CHART_ITEMS = 30;
@@ -330,7 +332,7 @@ const Navigator: React.FC<{ executionResult: ExecutionResult | null; activeAnaly
   return <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-800/80 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700/50 mr-2 "><button onClick={(e) => { e.stopPropagation(); handlePrev(); }} className="text-slate-400 hover:text-blue-600 transition-colors p-0.5" title="Previous View"><FontAwesomeIcon icon={faChevronLeft} className="text-caption" /></button><span className="text-caption font-semibold font-mono text-slate-500 dark:text-slate-400 min-w-[24px] text-center tracking-tighter cursor-default">{activeAnalyticsSubTabIndex + 1}/{executionResult.structuredOutput.length}</span><button onClick={(e) => { e.stopPropagation(); handleNext(); }} className="text-slate-400 hover:text-blue-600 transition-colors p-0.5" title="Next View"><FontAwesomeIcon icon={faChevronRight} className="text-caption" /></button></div>;
 };
 
-export const StructuredOutputViewer: React.FC<StructuredOutputViewerProps> = React.memo(({ item, isDashboard = false, capturedDocTitle, currentDocTitle, selectedScript, executionResult, isHeaderPortalTarget = false }) => {
+export const StructuredOutputViewer: React.FC<StructuredOutputViewerProps> = React.memo(({ item, isDashboard = false, capturedDocTitle, currentDocTitle, selectedScript, executionResult, isHeaderPortalTarget = false, onRegisterCopy }) => {
   const { showNotification } = useNotifications();
   const chartId = useId().replace(/:/g, '');
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -412,9 +414,17 @@ export const StructuredOutputViewer: React.FC<StructuredOutputViewerProps> = Rea
 
   const handleCopy = useCallback(() => {
     try {
-      const parsed = JSON.parse(item.data); let data = currentFilteredData && currentFilteredData.length > 0 ? currentFilteredData : (Array.isArray(parsed) ? parsed : [parsed]); if (data.length === 0) return;
-      if (filterText && (!currentFilteredData || currentFilteredData.length === 0)) { const lowerFilter = filterText.toLowerCase(); data = data.filter((row: any) => Object.values(row).some(val => String(val ?? '').toLowerCase().includes(lowerFilter))); }
-      if (data.length === 0) { showNotification('No data matches the current filter.', 'warning'); return; }
+      const parsed = JSON.parse(item.data);
+      // When a filter is active, copy exactly what the table shows — never fall back
+      // to the unfiltered rows just because the filter matched zero rows.
+      let data: any[];
+      if (filterText) {
+        data = currentFilteredData ?? [];
+        if (data.length === 0) { showNotification('No data matches the current filter.', 'warning'); return; }
+      } else {
+        data = Array.isArray(parsed) ? parsed : [parsed];
+      }
+      if (data.length === 0) return;
       const textToCopy = [Object.keys(data[0]).join('\t'), ...data.map((row: any) => Object.keys(data[0]).map(header => {
         const val = row[header]; if (val === null || val === undefined) return ''; if (typeof val === 'object' && !Array.isArray(val)) return JSON.stringify(val);
         const lowerHeader = header.toLowerCase(); if (typeof val === 'number' || (!isNaN(Number(val)) && String(val).trim() !== '')) { const n = Number(val); if (lowerHeader === 'id' || Number.isInteger(n)) return n.toString(); return lowerHeader.includes('volume') ? n.toFixed(4) : n.toFixed(3); }
@@ -424,9 +434,21 @@ export const StructuredOutputViewer: React.FC<StructuredOutputViewerProps> = Rea
     } catch { showNotification('Failed to copy table data.', 'error'); }
   }, [item.data, filterText, showNotification, currentFilteredData]);
 
+  // The OutputPanel Copy button lives outside this viewer, so hand it the handler that
+  // actually knows about the active filter/sort instead of copying raw item.data.
+  useEffect(() => { if (onRegisterCopy) onRegisterCopy(handleCopy); }, [handleCopy, onRegisterCopy]);
+
   const handleDownloadCsv = useCallback(async () => {
     try {
-      const parsed = JSON.parse(item.data); let data = currentFilteredData && currentFilteredData.length > 0 ? currentFilteredData : (Array.isArray(parsed) ? parsed : [parsed]); if (data.length === 0) return;
+      const parsed = JSON.parse(item.data);
+      let data: any[];
+      if (filterText) {
+        data = currentFilteredData ?? [];
+        if (data.length === 0) { showNotification('No data matches the current filter.', 'warning'); return; }
+      } else {
+        data = Array.isArray(parsed) ? parsed : [parsed];
+      }
+      if (data.length === 0) return;
       const headers = Object.keys(data[0]); const csvContent = [headers.join(','), ...data.map((row: any) => headers.map(header => {
         const val = row[header]; let s = ''; if (val !== null && val !== undefined) { if (typeof val === 'object' && !Array.isArray(val)) s = JSON.stringify(val); else { const n = Number(val); if (!isNaN(n) && String(val).trim() !== '') { if (header.toLowerCase() === 'id' || Number.isInteger(n)) s = n.toString(); else s = header.toLowerCase().includes('volume') ? n.toFixed(4) : n.toFixed(3); } else s = String(val); } }
         return `"${s.replace(/"/g, '""')}"`;

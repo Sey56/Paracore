@@ -13,6 +13,7 @@ interface TableTabContentProps {
   selectedScript: Script | null;
   isHeaderPortalTarget?: boolean;
   structuredOutputOverride?: StructuredOutput[] | null;
+  onRegisterCopy?: (handler: () => void) => void;
 }
 
 export const TableTabContent: React.FC<TableTabContentProps> = React.memo(({
@@ -22,6 +23,7 @@ export const TableTabContent: React.FC<TableTabContentProps> = React.memo(({
   selectedScript,
   isHeaderPortalTarget = false,
   structuredOutputOverride,
+  onRegisterCopy,
 }) => {
   const items = structuredOutputOverride ?? executionResult?.structuredOutput;
   const { activeAnalyticsSubTabIndex, setActiveAnalyticsSubTabIndex } = useUI();
@@ -60,6 +62,7 @@ export const TableTabContent: React.FC<TableTabContentProps> = React.memo(({
             selectedScript={selectedScript}
             executionResult={executionResult}
             isHeaderPortalTarget={isHeaderPortalTarget}
+            onRegisterCopy={onRegisterCopy}
           />
         ) : (
           <StructuredOutputViewer 
@@ -70,6 +73,7 @@ export const TableTabContent: React.FC<TableTabContentProps> = React.memo(({
             selectedScript={selectedScript}
             executionResult={executionResult}
             isHeaderPortalTarget={isHeaderPortalTarget}
+            onRegisterCopy={onRegisterCopy}
           />
         )}
       </div>

@@ -21,6 +21,12 @@ export const OutputPanel: React.FC = () => {
   const activeTabRef = useRef(activeTab);
   activeTabRef.current = activeTab;
 
+  // The analytics Copy button must copy what the table actually shows (filter/sort
+  // applied). That state lives inside StructuredOutputViewer, so it registers its
+  // filter-aware handler here; the button delegates to it.
+  const analyticsCopyHandler = useRef<(() => void) | null>(null);
+  const registerAnalyticsCopy = useCallback((handler: () => void) => { analyticsCopyHandler.current = handler; }, []);
+
   // A result restored from localStorage (see useExecutionRunner's initial state)
   // carries the PREVIOUS session's timestamp. The badges are EXECUTION
   // notifications, not "data is present" indicators, so they must only fire for a
@@ -86,6 +92,13 @@ export const OutputPanel: React.FC = () => {
 
   const handleAnalyticsCopy = () => {
     if (!structuredOutput) return;
+
+    // Prefer the viewer's filter-aware handler when a table is mounted — it copies
+    // the visible rows, not the rows the user hid with the search box.
+    if (analyticsCopyHandler.current) {
+      analyticsCopyHandler.current();
+      return;
+    }
 
     const parts: string[] = [];
     for (const item of structuredOutput) {
@@ -212,6 +225,7 @@ export const OutputPanel: React.FC = () => {
             selectedScript={selectedScript}
             isHeaderPortalTarget={activeTab === 'analytics'}
             structuredOutputOverride={null}
+            onRegisterCopy={registerAnalyticsCopy}
           />
         </div>
       </div>
