@@ -144,15 +144,16 @@ namespace CoreScript.Engine.Globals
                     throw Refuse(path, path, "(none)", "no workspace roots are configured");
                 if (!confine) return ResolveIn(path, roots[0], confine: false);
 
-                UnauthorizedAccessException? last = null;
+                PathRefusalException? last = null;
                 foreach (var root in roots)
                 {
                     try { return ResolveIn(path, root, confine: true); }
-                    catch (UnauthorizedAccessException ex) { last = ex; }
+                    catch (PathRefusalException ex) { last = ex; }
                 }
-                // Every root refused it. The last refusal names the resolved path and reason;
-                // report all roots so the caller can see where the file SHOULD have gone.
-                throw Refuse(path, last?.Message ?? path, string.Join("; ", roots),
+                // Every root refused it. Reuse the RESOLVED PATH from the last refusal, not its
+                // Message — nesting one formatted refusal inside another printed the whole
+                // "Allowed roots / guidance" block twice. Report all roots here instead.
+                throw Refuse(path, last?.ResolvedPath ?? path, string.Join("; ", roots),
                     "it is outside every allowed workspace root");
             }
 
@@ -505,10 +506,27 @@ namespace CoreScript.Engine.Globals
                     Directory.CreateDirectory(parent);
             }
 
-            private static UnauthorizedAccessException Refuse(
+            /// <summary>
+            /// A path refusal that keeps the resolved path and reason as DATA, so a caller
+            /// composing a second refusal can report the path without nesting one formatted
+            /// refusal message inside another. Still an UnauthorizedAccessException, so every
+            /// existing catch site keeps working.
+            /// </summary>
+            private sealed class PathRefusalException : UnauthorizedAccessException
+            {
+                public string ResolvedPath { get; }
+
+                public PathRefusalException(string message, string resolvedPath)
+                    : base(message)
+                {
+                    ResolvedPath = resolvedPath;
+                }
+            }
+
+            private static PathRefusalException Refuse(
                 string requested, string full, string root, string why)
             {
-                return new UnauthorizedAccessException(
+                return new PathRefusalException(
                     $"❌ REFUSED BY THE SCRIPT SANDBOX — {why}.\n" +
                     $"   Requested: {requested}\n" +
                     $"   Resolved:  {full}\n" +
@@ -518,7 +536,8 @@ namespace CoreScript.Engine.Globals
                     "   the PARACORE_AGENT_FILE_ROOTS environment variable (semicolon-separated).\n" +
                     "   A path relative to Files.Root also works: Files.WriteText(\"out.csv\", csv).\n" +
                     "   System folders and Revit Addins folders are always refused. `System.IO` is\n" +
-                    "   not available on this channel at all — this façade is the only door.");
+                    "   not available on this channel at all — this façade is the only door.",
+                    full);
             }
         }
     }

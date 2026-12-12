@@ -455,10 +455,11 @@ namespace CoreScript.Engine.Core
         {
             string tail = filesRefused
                 ? "   Everything a Revit task needs is still here: the Revit API, the Paracore\n" +
-                  "   extension methods, LINQ, and the model itself. FILE access is not — a\n" +
-                  "   file a snippet creates outlives this run, and a .addin planted in the\n" +
+                  "   extension methods, LINQ, and the model itself. RAW file access is not —\n" +
+                  "   a file a snippet creates outlives this run, and a .addin planted in the\n" +
                   "   Revit Addins folder is loaded at the next launch with no sandbox at all.\n" +
-                  "   Return the data through the tool output instead of writing it to disk.\n" +
+                  "   Use the sanctioned facade instead: Files.WriteText(\"...\", text) writes\n" +
+                  "   inside the allowlisted roots, and FamilyDocs.Save(doc) saves an .rfa there.\n" +
                   "   A gallery tool run from the desktop app still has full file access."
                 : "   Everything a Revit task needs is still here: the Revit API, the Paracore\n" +
                   "   extension methods, LINQ, System.IO for reading and creating NEW files.";
@@ -504,9 +505,11 @@ namespace CoreScript.Engine.Core
                 "   What to do instead:\n" +
                 "     • return the DATA through Println / Table and let the user decide where it goes;\n" +
                 "     • write it yourself with ScriptApi.Files — Files.WriteText(\"takeoff.csv\", csv)\n" +
-                "       — which is confined to the workspace folder (Files.Root);\n" +
+                "       — every path is resolved at runtime against the allowlisted roots\n" +
+                "       (Files.Roots; add more with PARACORE_AGENT_FILE_ROOTS);\n" +
+                "     • for an existing .rfa use FamilyDocs.Open / Save / SaveAs — same roots;\n" +
                 "     • for a picture of a view use ExportImage(\"...\") (the engine helper), which\n" +
-                "       routes through the same workspace guard.\n" +
+                "       routes through the same guard.\n" +
                 "   Saving the model, or exporting it to a chosen path, is the user's action.";
         }
 
