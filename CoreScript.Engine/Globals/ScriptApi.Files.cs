@@ -49,6 +49,16 @@ namespace CoreScript.Engine.Globals
             public const string RootOverrideVariable = "PARACORE_AGENT_WORKSPACE";
 
             /// <summary>
+            /// Environment variable naming EXTRA writable roots, separated by semicolons.
+            /// <para>The agent may create, read, edit, move and delete files in every root
+            /// listed here, with no per-operation prompt. Keep important files outside them:
+            /// the one-time session consent is the only human gate once a path is allowlisted.
+            /// Protected system folders and the Revit Addins folders are refused even when a
+            /// parent of one is listed.</para>
+            /// </summary>
+            public const string RootsOverrideVariable = "PARACORE_AGENT_FILE_ROOTS";
+
+            /// <summary>
             /// The folder agent code may read, write, create and delete in — and the only one.
             ///
             /// <para>Default is <c>%LOCALAPPDATA%\Paracore\AgentWorkspace</c>, chosen because it
@@ -56,12 +66,42 @@ namespace CoreScript.Engine.Globals
             /// <c>PARACORE_AGENT_WORKSPACE</c> overrides it for a shop that wants the workspace
             /// on a mapped drive.</para>
             /// </summary>
-            public static string Root
+            public static string Root => Roots.FirstOrDefault() ?? Canonical(DefaultRoot);
+
+            /// <summary>
+            /// Every folder agent code may touch, in priority order.
+            /// <para>Composed from: the per-execution <see cref="ExecutionGlobals.FileAccessRoot"/>
+            /// (semicolon-separated for a list), the default workspace, then the extra roots in
+            /// <see cref="RootsOverrideVariable"/>. Protected system folders and Revit Addins
+            /// folders are removed — a parent being allowlisted cannot re-admit a protected
+            /// child, and the resolved path is checked again on every operation.</para>
+            /// <para><see cref="Root"/> is the first entry, so gallery tools and existing scripts
+            /// that read it keep working unchanged.</para>
+            /// </summary>
+            public static IReadOnlyList<string> Roots
             {
                 get
                 {
+                    var roots = new List<string>();
                     var configured = ExecutionGlobals.Current.Value?.FileAccessRoot;
-                    return Canonical(configured ?? DefaultRoot);
+                    AddRoots(roots, configured);
+                    AddRoots(roots, DefaultRoot);
+                    AddRoots(roots, Environment.GetEnvironmentVariable(RootsOverrideVariable));
+                    return roots.Where(r => !IsProtected(r))
+                                .Distinct(StringComparer.OrdinalIgnoreCase)
+                                .ToList();
+                }
+            }
+
+            /// <summary>Splits a semicolon-separated setting into canonical, non-empty roots.</summary>
+            private static void AddRoots(List<string> into, string? setting)
+            {
+                if (string.IsNullOrWhiteSpace(setting)) return;
+                foreach (var part in setting.Split(';', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    if (string.IsNullOrWhiteSpace(part)) continue;
+                    var root = Canonical(part);
+                    if (!into.Contains(root, StringComparer.OrdinalIgnoreCase)) into.Add(root);
                 }
             }
 
@@ -87,7 +127,34 @@ namespace CoreScript.Engine.Globals
             /// <exception cref="ArgumentException">The path is blank or malformed.</exception>
             /// <exception cref="UnauthorizedAccessException">The path leaves the root.</exception>
             public static string Resolve(string path)
-                => ResolveIn(path, Root, ExecutionGlobals.Current.Value?.ConfineFileAccess ?? false);
+                => ResolveIn(path, Roots, ExecutionGlobals.Current.Value?.ConfineFileAccess ?? false);
+
+            /// <summary>
+            /// Resolves <paramref name="path"/> against the FIRST root that accepts it.
+            /// <para>Unrestricted callers (<paramref name="confine"/> false) keep the old
+            /// single-root behaviour exactly. Confined callers try each allowlisted root in
+            /// priority order, so a file in a project root listed in
+            /// <see cref="RootsOverrideVariable"/> resolves as surely as one in the primary
+            /// workspace. Every candidate still passes the full guard in the single-root
+            /// overload — device paths, streams, reserved names, traversal and junctions.</para>
+            /// </summary>
+            public static string ResolveIn(string path, IReadOnlyList<string> roots, bool confine = true)
+            {
+                if (roots == null || roots.Count == 0)
+                    throw Refuse(path, path, "(none)", "no workspace roots are configured");
+                if (!confine) return ResolveIn(path, roots[0], confine: false);
+
+                UnauthorizedAccessException? last = null;
+                foreach (var root in roots)
+                {
+                    try { return ResolveIn(path, root, confine: true); }
+                    catch (UnauthorizedAccessException ex) { last = ex; }
+                }
+                // Every root refused it. The last refusal names the resolved path and reason;
+                // report all roots so the caller can see where the file SHOULD have gone.
+                throw Refuse(path, last?.Message ?? path, string.Join("; ", roots),
+                    "it is outside every allowed workspace root");
+            }
 
             /// <summary>
             /// The guard itself, with the root and the confinement decision supplied EXPLICITLY
@@ -141,6 +208,12 @@ namespace CoreScript.Engine.Globals
                 var resolved = ResolveReparsePoints(full, root);
                 if (!IsUnder(resolved, root))
                     throw Refuse(path, resolved, root, "a link inside the workspace points outside it");
+
+                // Check the RESOLVED path, not the requested one: an allowlisted parent such as
+                // C:\ must not re-admit Windows or a Revit Addins folder, and a junction inside
+                // the workspace pointing at one must be refused here too.
+                if (IsProtected(resolved))
+                    throw Refuse(path, resolved, root, "it is inside a protected system or Revit Addins folder");
 
                 return resolved;
             }
@@ -253,9 +326,9 @@ namespace CoreScript.Engine.Globals
             {
                 var src = Resolve(from);
                 var dst = Resolve(to);
-                if (IsRoot(src, Root))
+                if (IsAnyRoot(src, Roots))
                     throw new UnauthorizedAccessException(
-                        $"Files.Move: the workspace root itself cannot be moved. Root: {Root}");
+                        $"Files.Move: a workspace root itself cannot be moved. Roots: {string.Join("; ", Roots)}");
                 EnsureParent(dst);
                 if (Directory.Exists(src)) Directory.Move(src, dst);
                 else File.Move(src, dst);
@@ -271,9 +344,9 @@ namespace CoreScript.Engine.Globals
             public static void Delete(string path)
             {
                 var full = Resolve(path);
-                if (IsRoot(full, Root))
+                if (IsAnyRoot(full, Roots))
                     throw new UnauthorizedAccessException(
-                        $"Files.Delete: the workspace root itself cannot be deleted. Root: {Root}");
+                        $"Files.Delete: a workspace root itself cannot be deleted. Roots: {string.Join("; ", Roots)}");
 
                 if (Directory.Exists(full)) Directory.Delete(full, recursive: false);
                 else File.Delete(full);
@@ -283,9 +356,9 @@ namespace CoreScript.Engine.Globals
             public static void DeleteDirectory(string path)
             {
                 var full = Resolve(path);
-                if (IsRoot(full, Root))
+                if (IsAnyRoot(full, Roots))
                     throw new UnauthorizedAccessException(
-                        $"Files.DeleteDirectory: the workspace root itself cannot be deleted. Root: {Root}");
+                        $"Files.DeleteDirectory: a workspace root itself cannot be deleted. Roots: {string.Join("; ", Roots)}");
                 if (Directory.Exists(full)) Directory.Delete(full, recursive: true);
             }
 
@@ -305,10 +378,64 @@ namespace CoreScript.Engine.Globals
             private static bool IsRoot(string full, string root) =>
                 string.Equals(Trim(full), Canonical(root), StringComparison.OrdinalIgnoreCase);
 
+            private static bool IsAnyRoot(string full, IReadOnlyList<string> roots)
+                => roots.Any(r => IsRoot(full, r));
+
+            /// <summary>
+            /// Folders that must never be written through this façade, whatever the allowlist
+            /// says. A system folder, or a Revit Addins folder: a <c>.addin</c> manifest planted
+            /// there is loaded at the next Revit launch, outside the sandbox and with no consent.
+            /// </summary>
+            private static readonly Lazy<IReadOnlyList<string>> ProtectedRoots = new(() =>
+            {
+                var list = new List<string>();
+                void Add(string? p)
+                {
+                    if (!string.IsNullOrWhiteSpace(p)) list.Add(Canonical(p));
+                }
+                Add(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
+                Add(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles));
+                Add(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86));
+                var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+                if (!string.IsNullOrWhiteSpace(programData))
+                {
+                    var autodesk = Path.Combine(programData, "Autodesk");
+                    Add(Path.Combine(autodesk, "Revit", "Addins"));
+                    if (Directory.Exists(autodesk))
+                        foreach (var version in Directory.GetDirectories(autodesk, "RVT *"))
+                            Add(Path.Combine(version, "Addins"));
+                }
+                return list.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            });
+
+            /// <summary>True when <paramref name="full"/> is a protected folder or below one.</summary>
+            private static bool IsProtected(string full)
+            {
+                var trimmed = Trim(full);
+                if (ProtectedRoots.Value.Any(r => IsUnder(trimmed, r))) return true;
+                // The 2027 all-users manifest path lives under Program Files, already covered;
+                // this segment test catches any other "...\Revit\Addins\..." spelling.
+                var segments = trimmed.Split(
+                    new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+                    StringSplitOptions.RemoveEmptyEntries);
+                for (int i = 0; i + 1 < segments.Length; i++)
+                    if (segments[i].Equals("Revit", StringComparison.OrdinalIgnoreCase) &&
+                        segments[i + 1].Equals("Addins", StringComparison.OrdinalIgnoreCase))
+                        return true;
+                return false;
+            }
+
             private static bool IsUnder(string full, string root)
             {
                 if (string.Equals(full, root, StringComparison.OrdinalIgnoreCase)) return true;
-                return full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+                // A drive root ("C:\") already ends in a separator. Appending another gives
+                // "C:\\", which no real path starts with — an allowlisted drive root would
+                // then refuse every child before the protected-folder check ever runs.
+                var prefix = root.EndsWith(Path.DirectorySeparatorChar) ||
+                             root.EndsWith(Path.AltDirectorySeparatorChar)
+                    ? root
+                    : root + Path.DirectorySeparatorChar;
+                return full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
             }
 
             /// <summary>
@@ -385,12 +512,13 @@ namespace CoreScript.Engine.Globals
                     $"❌ REFUSED BY THE SCRIPT SANDBOX — {why}.\n" +
                     $"   Requested: {requested}\n" +
                     $"   Resolved:  {full}\n" +
-                    $"   Workspace: {root}\n\n" +
-                    "   Agent code may read, write, create and delete files ONLY inside the\n" +
-                    "   workspace folder named above. Use Files.Root to build paths, or a path\n" +
-                    "   relative to it (Files.WriteText(\"out.csv\", csv) writes into the workspace).\n" +
-                    "   `System.IO` is not available on this channel at all — this façade is the\n" +
-                    "   door, and it is deliberately the only one.");
+                    $"   Allowed roots: {root}\n\n" +
+                    "   Agent code may read, write, create, move and delete files ONLY inside the\n" +
+                    "   allowlisted roots listed above. Files.Root is the primary one; add more with\n" +
+                    "   the PARACORE_AGENT_FILE_ROOTS environment variable (semicolon-separated).\n" +
+                    "   A path relative to Files.Root also works: Files.WriteText(\"out.csv\", csv).\n" +
+                    "   System folders and Revit Addins folders are always refused. `System.IO` is\n" +
+                    "   not available on this channel at all — this façade is the only door.");
             }
         }
     }
