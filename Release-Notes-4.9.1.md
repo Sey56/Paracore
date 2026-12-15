@@ -211,6 +211,33 @@ before publishing.
   template refusal is now counted and the image returned with
   `WARNING: N annotation categories stay visible … its view template locks visibility`.
 
+### 2.6 The pipeline is a filtering history, and writes report once (`add571d3`)
+
+The pipeline recorded every LINQ call. `Select` echoed the count it received, a loop emitted one
+`1` per iteration, and a write emitted one `✓` per element — so a twelve-column delete produced
+`[34 → 34 → 17 → 17 → 1 → … → 17]` and a page of near-identical `Delete: element … deleted.`
+lines from inside one transaction.
+
+- Only the source and DSL filters (`GetElements`, `WhereParam`, `Where`, `GroupByParam`) emit
+  counts. Transformations (`Select`, `OrderBy`, `Skip`, …) and terminals (`First`, …) are silent:
+  they do not filter, so a count would either echo the previous stage or, for `Concat`/`Zip`,
+  increase — which the history must never do.
+- `Tx.Transact` emits **one** `✓`/`✗` for the whole transaction, never one per element. A committed
+  transaction that changed nothing emits no mark.
+- A filter handed zero elements by the previous filter emits `⊘` (`-5`), not a second `0`. A `0`
+  still means a filter with input matched nothing.
+- Single `.Delete()` now shares the bulk skip rule (pinned, curtain-wall panel, curtain-wall-hosted
+  instance) — it previously removed a pinned text note with no output. Both forms record into a
+  per-run action ledger; the host prints **one** line after the transaction
+  (`Delete: 12 element(s).`) and nothing from inside it. Dry runs discard the ledger.
+- REPL output: a declaration-only submission names the variable it created; `Println(list)` and a
+  returned list of rows show a `.Table()` hint instead of a `List<object>` type name.
+
+Live on Revit 2025 `ForTesting.rvt`:
+`GetElements("Rooms").WhereParam("Area","<",6,"m2").WhereParam("Level","02 - Ground Floor Plan").Select(…).Table()`
+→ `Pipeline: [48 → 12 → 4 → table]`; a twelve-column duplicate delete → `[29 → ✓ → 17]` with one
+`Delete: 12 element(s).` line; a second run with nothing to delete → `[17 → 17]` and no mark.
+
 ---
 
 ## 3. Revit add-in and Dynamo export
@@ -303,6 +330,14 @@ was added to the shared core recording post-patch work (MCP Tasks, elicitation, 
 structured content, tool annotations and capability gaps). It is planning material, not part of
 this release's behaviour.
 
+### 5.5 The MCP summary reads the new pipeline (`d37cfcf`)
+
+`mcp_core/summarizer.py` decodes one `✓`/`✗` per write and `⊘` for a filter given zero input, and
+its narrative no longer treats a marker as another stage. The `query-filter` skill teaches how to
+read the history left to right — including that a raw LINQ `GroupBy` written in a user script is
+**silent by design** because it is not a Paracore DSL filter — and `write-modify` tells agents to
+put their own `Println(...)` after `Transact(...)`, not inside it.
+
 ---
 
 ## 6. Verification
@@ -347,7 +382,8 @@ over HTTP/2, and the generated Python stubs in all shipped locations are byte-id
 
 | suite | result |
 |---|---|
-| `paracore-gen` pytest | **196 passed** |
+| `paracore-gen` pytest | **212 passed** |
+| built-exe tool/skill probe (`probe_installed_tools.py`) | **61 / 61 passed** |
 | `paracore-model` pytest | **59 passed** |
 | `paracore-family` pytest | **59 passed** |
 | `paracore-forge` `tests/smoke_offline.py` | **199 passed, 0 failed** |
@@ -389,20 +425,26 @@ Builder banner, analytics properties.
 In-tree fixes shipped in `0dd08ee4` (3): bulk-delete reporting, `ExportImage` view disambiguation,
 template-lock annotation warning (§2.5).
 
+Pipeline and write output (§2.6): `add571d3` — filters-only counts, one write mark per transaction,
+`⊘` for an empty-input filter, single/bulk `Delete` sharing the skip rule, the consolidated
+write-summary ledger, and the REPL declaration / list hints.
+
 Units and rounding (§2.2): a later change on top of this inventory — `GetNum` returns the project's
 display unit when no unit is given, tables show the full value and label the unit in the header,
 and table cell edits write back in the column's unit. Touches `ElementParamExtensions`,
 `ElementExtensions`, `CollectionAggregateExtensions`, `Output`, `UnitExtensions`,
 `EXTENSION_METHODS.md`, the `summarizer.py` cell formatter, and the desktop table viewer.
 
-### 7.2 `paracore-mcp-core` — 1 release commit (`a71aefe`) + 1 preceding (`8de5838`)
+### 7.2 `paracore-mcp-core` — 2 release commits (`a71aefe`, `d37cfcf`) + 1 preceding (`8de5838`)
 
 Chart-data output, view-disambiguated export, reflection guidance, skill updates and `ROADMAP.md`;
-the preceding commit reworded the file-access policy refusal.
+the preceding commit reworded the file-access policy refusal. `d37cfcf` teaches the served skills
+and summariser the new pipeline markers (§5.5).
 
-### 7.3 `paracore-gen` — 2 release commits (`f752b87`, `06fe087`)
+### 7.3 `paracore-gen` — 3 release commits (`f752b87`, `06fe087`, `f254725`)
 
-Bump to 2.1.4; regression tests and release documentation.
+Bump to 2.1.4; regression tests and release documentation. `f254725` adds the pipeline decoder and
+bundled-skill regressions (212 tests now pass).
 
 ---
 
@@ -421,6 +463,9 @@ library with no version number; its identity is the `CORE_VERSION` short SHA bak
 ## 9. Release readiness — READY
 
 All four assets are collected on this page. The engine, add-in and MCP fixes are verified live on
-the installed build; the extension is repackaged with no code change. No known defect blocks the
-patch release. Post-patch enhancements are recorded in `paracore-mcp-core/ROADMAP.md` and are
-explicitly **not** part of this release.
+the installed build; the extension is repackaged with no code change. The §2.6 pipeline redesign
+was also checked live after installation — the room chain returns `[48 → 12 → 4 → table]`, a
+twelve-column delete returns `[29 → ✓ → 17]` with a single `Delete: 12 element(s).` line, and a
+no-op second run returns `[17 → 17]` with no mark. No known defect blocks the patch release.
+Post-patch enhancements are recorded in `paracore-mcp-core/ROADMAP.md` and are explicitly **not**
+part of this release.

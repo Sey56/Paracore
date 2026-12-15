@@ -1,3 +1,20 @@
+## Paracore v4.9.1 — honest reads, clean pipeline, one-line writes
+
+Full notes: [Release-Notes-4.9.1.md](Release-Notes-4.9.1.md) ·
+[All four installers](https://github.com/Sey56/Paracore/releases/tag/v4.9.1)
+
+An accuracy and clarity patch shipped with **Paracore-Gen v2.1.4**. Parameter reads stop inventing
+values, diagnostics point at the real user line, units are named in table headers, and the pipeline
+is now a **filtering history** — one number per DSL filter, one `✓`/`✗` per transaction, and one
+consolidated write-summary line instead of one line per element. Read
+`[48 → 12 → 4 → table]` to know a table shows four of 48 rooms without opening it.
+
+> All four installers stay on the [Paracore release page](https://github.com/Sey56/Paracore/releases/tag/v4.9.1)
+> so non-programmers have one download location: desktop MSI, Revit add-in, VS Code extension and
+> Paracore-Gen EXE.
+
+---
+
 ## Paracore v4.9.0 — Paracore to Dynamo, and editing without Revit
 
 Full notes: [Release-Notes-4.9.0.md](Release-Notes-4.9.0.md)
