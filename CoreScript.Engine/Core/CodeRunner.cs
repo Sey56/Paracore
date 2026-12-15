@@ -698,6 +698,11 @@ namespace CoreScript.Engine.Core
                     context.AddStructuredOutput("dry_run", dryRunReport);
                 }
 
+                // ⚠ ONE write-summary line for the whole run, AFTER all transactions
+                //   (2026-12-15). A dry run reverts its writes, so it must not claim they happened.
+                if (isDryRun) executionGlobals.DiscardActions();
+                else executionGlobals.FlushActions();
+
                 result.PrintLog = context.PrintLog.ToList();
                 result.ScriptName = topLevelScriptName;
                 result.PipelineDiagnostics = ExecutionGlobals.Current.Value?.PipelineDiagnostics?.ToList() ?? new List<int>();

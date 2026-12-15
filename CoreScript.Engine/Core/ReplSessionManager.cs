@@ -335,6 +335,11 @@ namespace CoreScript.Engine.Core
                     }
                     finally
                     {
+                        // ⚠ ONE write-summary line, printed AFTER all transactions and OUTSIDE
+                        //   them (2026-12-15). Mutators recorded into the ledger instead of
+                        //   printing from inside a transaction; do this while Current is still
+                        //   set so the line also lands in output_sequence in the right order.
+                        globals.FlushActions();
                         context.PipelineDiagnostics = new List<int>(globals.PipelineDiagnostics);
                         ExecutionGlobals.ClearContext();
                     }
@@ -430,6 +435,10 @@ namespace CoreScript.Engine.Core
                     }
                     finally
                     {
+                        // ⚠ ONE write-summary line for the whole submission, outside the
+                        //   transaction — see the Create funnel above. Flush BEFORE snapshotting
+                        //   output_sequence so the summary appears after the script's own prints.
+                        session.Globals.FlushActions();
                         context.PipelineDiagnostics = new List<int>(session.Globals.PipelineDiagnostics);
                         // Snapshot the ordered output events BEFORE the globals are cleared.
                         outputSequence = session.Globals.OutputSequenceJson();
@@ -466,6 +475,7 @@ namespace CoreScript.Engine.Core
                 var retVal = session.State.ReturnValue;
                 var output = string.Empty;
 
+                string? unprintableList = null;
                 if (retVal != null)
                 {
                     bool hasStructuredOutput = structuredOutput.Count > 0;
@@ -526,7 +536,29 @@ namespace CoreScript.Engine.Core
                     // For primitives, strings, and standard objects, use default ToString
                     else
                     {
-                        output = retVal.ToString();
+                        // ⚠ A LIST OF ROWS PRINTED ITS TYPE NAME (2026-12-15, live finding):
+                        //   `w.GeometrySummary()` returned "System.Collections.Generic.List`1[System.Object]"
+                        //   and `Println(GeometrySummary())` did the same. The default ToString of a
+                        //   list says nothing; say what it is and how to see the rows.
+                        var listHint = ExecutionGlobals.DescribeUnprintableCollection(retVal);
+                        if (listHint != null) { unprintableList = listHint; output = listHint; }
+                        else
+                        {
+                            output = retVal.ToString();
+                            // ⚠ A RETURN VALUE THAT IS ONLY A TYPE NAME (2026-12-15, live finding):
+                            //   `w.GeometrySummary()` (no Println) came back as
+                            //   "System.Collections.Generic.List`1[System.Object]" — the default
+                            //   Object.ToString of a List — because a List is not treated as a
+                            //   collection above. A value that is literally its own type name says
+                            //   nothing to the caller; replace it with the same hint.
+                            var printed = output ?? string.Empty;
+                            if (printed.Length > 0 && printed == retVal.GetType().FullName)
+                            {
+                                var hint = ExecutionGlobals.DescribeUnprintableCollection(
+                                    retVal is System.Collections.IList ? retVal : null);
+                                if (hint != null) { unprintableList = hint; output = hint; }
+                            }
+                        }
                     }
                 }
 
@@ -537,10 +569,17 @@ namespace CoreScript.Engine.Core
                 //   which reads as "it printed nothing" or "zero". The value was computed and
                 //   thrown away by the language, not by us. Echo it (and say why) so the
                 //   common mistake is visible instead of silent.
+                // ⚠⚠ THE SAME DECLARATION IS NOT A VALUE (2026-12-15, live finding). A
+                //   submission that only DECLARES something — `var w = GetElements("Walls");` —
+                //   also returns ReturnValue == null with no output, and the caller saw the
+                //   bare `Pipeline: [198]` (or nothing). The echo block below is guarded by
+                //   "the last statement is a pure expression ending in ';'", which a
+                //   declaration is not, so it never fired and never said why. Say it plainly.
                 string? discardedValue = null;
+                string? declaredName = null;
                 if (retVal == null && string.IsNullOrEmpty(output))
                 {
-                    var discarded = _TryEvalDiscardedTrailingExpression(code, session, options, out var discardedError);
+                    var discarded = _TryEvalDiscardedTrailingExpression(code, session, options, out var discardedError, out var discardedTrailingPure);
                     if (discarded != null)
                     {
                         discardedValue = discarded;
@@ -549,10 +588,34 @@ namespace CoreScript.Engine.Core
                             + "↳ (the last statement ended with ';', so C# discards an expression's value — "
                             + "drop the ';' to have it returned, or Println(...) it)";
                     }
+                    else if (discardedError == "declaration")
+                    {
+                        // ⚠ NOT re-run — the declaration already executed. Name the variable(s)
+                        //   it created, and say how to see the value.
+                        declaredName = _DeclaredNamesOfLastStatement(code);
+                        if (!string.IsNullOrEmpty(declaredName))
+                        {
+                            output = $"↳ nothing was returned: the last statement only DECLARES {declaredName} — "
+                                   + "a declaration has no value. Use it on its own line ("
+                                   + $"{declaredName}.Count() or {declaredName}.Table()), or Println(...) it.";
+                        }
+                    }
+                    else if (discardedTrailingPure && !string.IsNullOrEmpty(discardedError))
+                    {
+                        // ⚠ THE ECHO CAN BE UNABLE TO RE-EVALUATE A PURE CHAIN (2026-12-15, live
+                        //   finding): `GetElements("Walls").Count();` is syntactically pure, but
+                        //   ContinueWith on the rewritten pipeline chain returns no value here,
+                        //   so the value-echo path stays silent while `Pipeline: [198]` is shown.
+                        //   The DIAGNOSIS is still certain — the trailing ';' discarded the value —
+                        //   so say that without pretending to know the number. Never re-run and
+                        //   never guess a value.
+                        output = "↳ the last statement ended with ';', so C# discarded its value — "
+                               + "drop the ';' to have it returned, or Println(...) it.";
+                    }
                     else if (!string.IsNullOrEmpty(discardedError))
                     {
                         // The trailing statement is not a pure expression (an assignment, a
-                        // declaration, a call with side effects). Never run it twice: say nothing.
+                        // call with side effects). Never run it twice: say nothing.
                     }
                 }
 
@@ -567,6 +630,7 @@ namespace CoreScript.Engine.Core
                         -2 => "table",
                         -3 => "✓",
                         -4 => "✗",
+                        -5 => "⊘", // a filter received zero elements from the previous stage
                         _ => d.ToString()
                     });
                     pipelineLine = "Pipeline: [" + string.Join(" → ", diagTokens) + "]";
@@ -757,8 +821,9 @@ namespace CoreScript.Engine.Core
         /// statement to "show its value" would be far worse than showing nothing.
         /// </para>
         /// </summary>
-        private static string? _TryEvalDiscardedTrailingExpression(string code, ReplSession session, ScriptOptions options, out string error)
+        private static string? _TryEvalDiscardedTrailingExpression(string code, ReplSession session, ScriptOptions options, out string error, out bool pure)
         {
+            pure = false;
             error = string.Empty;
             if (session == null || string.IsNullOrWhiteSpace(code)) return null;
 
@@ -768,6 +833,13 @@ namespace CoreScript.Engine.Core
 
             var last = root.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.GlobalStatementSyntax>().LastOrDefault();
             if (last == null) { error = "no-statement"; return null; }
+            // ⚠ A DECLARATION (`var w = …;`) or a local function is not an expression — and it
+            //   is the OTHER silent case: nothing is returned and nothing is printed. Flag it
+            //   so the caller can say "nothing was returned: this only declares w" instead of
+            //   leaving the agent with `Pipeline: [198]` and no hint.
+            if (last.Statement is Microsoft.CodeAnalysis.CSharp.Syntax.LocalDeclarationStatementSyntax
+                || last.Statement is Microsoft.CodeAnalysis.CSharp.Syntax.LocalFunctionStatementSyntax)
+            { error = "declaration"; return null; }
             var exprStmt = last.Statement as Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax;
             if (exprStmt == null) { error = "not-expression-statement"; return null; }
             // Only a statement whose own semicolon is the trailing token of the submission is a
@@ -777,6 +849,7 @@ namespace CoreScript.Engine.Core
 
             var expr = exprStmt.Expression;
             if (!IsSideEffectFreeExpression(expr)) { error = "not-pure"; return null; }
+            pure = true;
 
             // ⚠ The expression must be the WHOLE submission. `var x = 1; x.ToString();` would
             //   otherwise re-run `var x = 1;` against a session state that ALREADY has `x` from
@@ -804,7 +877,13 @@ namespace CoreScript.Engine.Core
             var stripped = trimmedEnd.Substring(0, trimmedEnd.Length - 1);
 
             int seqCountBeforeEcho = 0;
-            try { seqCountBeforeEcho = ExecutionGlobals.Current.Value?.OutputSequence.Count ?? 0; } catch { }
+            int diagCountBeforeEcho = 0;
+            try
+            {
+                seqCountBeforeEcho = ExecutionGlobals.Current.Value?.OutputSequence.Count ?? 0;
+                diagCountBeforeEcho = ExecutionGlobals.Current.Value?.PipelineDiagnostics.Count ?? 0;
+            }
+            catch { }
             try
             {
                 // Same ScriptOptions the original submission compiled with (references, imports,
@@ -840,14 +919,51 @@ namespace CoreScript.Engine.Core
                 //   event it caused (none should — the expression is pure — but a property
                 //   getter could print) is removed so the run's ordered sequence is exactly
                 //   what the original submission emitted.
+                // ⚠⚠ THE ECHO MUST NOT LEAVE ITS OWN PIPELINE MARKS BEHIND (2026-12-15, live
+                //   finding). The echo runs the rewritten chain (`TrackSource(GetElements(...)).Count()`),
+                //   whose wrappers append stage counts to PipelineDiagnostics. Before this the
+                //   diagnostics were NOT restored, so `GetElements("Walls").Count();` echoed 198 and
+                //   the pipeline line read `Pipeline: [198 → 198]` — the source counted twice.
+                //   Restore the list to exactly what the original (discarded) run recorded.
                 try
                 {
                     var seq = ExecutionGlobals.Current.Value?.OutputSequence;
                     if (seq != null && seq.Count > seqCountBeforeEcho)
                         seq.RemoveRange(seqCountBeforeEcho, seq.Count - seqCountBeforeEcho);
+                    var diags = ExecutionGlobals.Current.Value?.PipelineDiagnostics;
+                    if (diags != null)
+                    {
+                        if (diags.Count > diagCountBeforeEcho)
+                            diags.RemoveRange(diagCountBeforeEcho, diags.Count - diagCountBeforeEcho);
+                        else if (diags.Count < diagCountBeforeEcho)
+                            for (int i = diags.Count; i < diagCountBeforeEcho; i++) diags.Add(-999);
+                    }
                 }
                 catch { }
             }
+        }
+
+        /// <summary>
+        /// Names the variable(s) the last statement of <paramref name="code"/> declared, or ""
+        /// when it declared none. Used only for the "nothing was returned" hint.
+        /// </summary>
+        private static string _DeclaredNamesOfLastStatement(string code)
+        {
+            try
+            {
+                var root = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(code ?? "").GetRoot();
+                var last = root.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.GlobalStatementSyntax>().LastOrDefault();
+                if (last?.Statement is Microsoft.CodeAnalysis.CSharp.Syntax.LocalDeclarationStatementSyntax decl)
+                {
+                    var names = decl.Declaration.Variables.Select(v => v.Identifier.ValueText)
+                        .Where(n => !string.IsNullOrEmpty(n)).ToList();
+                    if (names.Count > 0) return string.Join(", ", names);
+                }
+                if (last?.Statement is Microsoft.CodeAnalysis.CSharp.Syntax.LocalFunctionStatementSyntax fn)
+                    return fn.Identifier.ValueText + "(...)";
+            }
+            catch { }
+            return string.Empty;
         }
 
         /// <summary>
@@ -905,7 +1021,11 @@ namespace CoreScript.Engine.Core
             "Count", "Any", "All", "First", "FirstOrDefault", "Last", "LastOrDefault",
             "Single", "SingleOrDefault", "ElementAt", "ElementAtOrDefault", "Sum", "Average",
             "Min", "Max", "Contains", "IndexOf", "ToArray", "ToList", "ToDictionary", "ToHashSet",
-            "Where", "Select", "SelectMany", "OrderBy", "OrderByDescending", "ThenBy", "ThenByDescending",
+            // ⚠ Paracore aggregates and table helpers that only READ. SumParam/GroupByParam are
+            //   in the list so `GetElements("Walls").SumParam("Area", "m2");` echoes its total
+            //   instead of printing nothing. (2026-12-15, live finding.)
+            "SumParam", "GroupByParam", "WhereParam", "OrderByParam",
+            "Select", "SelectMany", "OrderBy", "OrderByDescending", "ThenBy", "ThenByDescending",
             "GroupBy", "Distinct", "Skip", "Take", "SkipWhile", "TakeWhile", "Reverse", "Concat",
             "Union", "Intersect", "Except", "Zip", "Cast", "OfType", "DefaultIfEmpty", "SequenceEqual",
             "Equals", "GetHashCode", "GetStr", "GetNum", "GetVal", "GetNumInternal", "GetStrInternal",
@@ -919,6 +1039,14 @@ namespace CoreScript.Engine.Core
             "GetEnumerator", "MoveNext", "Current", "GetValue", "IsNullOrEmpty", "IsNullOrWhiteSpace",
             "Concat", "Append", "Prepend", "Range", "Repeat", "Empty", "Singleton", "GetCategory", "GetName",
             "GetElement", "GetElements", "Doc", "Value", "Name", "Id", "Length", "Level", "Category",
+            // ⚠⚠ THE PIPELINE WRAPPERS ARE PURE (2026-12-15, live finding). `code` here is the
+            //   REWRITTEN submission, so `GetElements("Walls").Count();` arrives as
+            //   `…ExecutionGlobals.TrackSource(GetElements("Walls")).Count();`. TrackSource /
+            //   TrackEnumerable / TrackSingle were NOT in PureOperators, so the purity check
+            //   returned "not-pure" for every pipeline chain and the echo never fired for the
+            //   exact case it exists for. They only append a stage count and pass the value
+            //   through (and the count is restored in the finally block), so they are pure.
+            "TrackSource", "TrackEnumerable", "TrackSingle",
             // Parameter reads that are pure by construction
             "AsValueString", "AsDouble", "AsInteger", "AsString", "AsElementId",
             "GetUnitTypeId", "GetFormatOptions", "GetDisplayUnitType", "GetUnits",

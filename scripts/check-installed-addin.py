@@ -105,6 +105,21 @@ ENGINE_EXPECTED = [
     ("_isDuplicateParameterRow", "BuiltInParams lists a parameter once (Category was listed twice)"),
     ("UnitValueConverter", "UnitValue/UnitText cells serialize as a bare number/string, never {Value,Unit}"),
     ("UnitTextConverter", "UnitText cells serialize as a bare string in tables"),
+    # 2026-12-15 (second round, after DeepSeek's live run) — the echo now fires for pipeline
+    # chains (TrackSource/TrackEnumerable/TrackSingle are pure), Println(list) / a returned
+    # List of rows says how to show it, a declaration-only submission names its variable, and
+    # Delete explains why pinned/panel elements were skipped.
+    ("DescribeUnprintableCollection", "Println(list) says the value is a list of rows, not a type name"),
+    ("_DeclaredNamesOfLastStatement", "a declaration-only submission names the variable it created"),
+    ("curtain-wall hosted instance(s)", "Delete explains skipped pinned/panel/curtain-hosted elements"),
+    ("unpin it FIRST IF Revit allows", "single-element Delete shares the bulk skip rule"),
+    # 2026-12-15 (third round) — pipeline redesign: only filters emit counts, one ✓/✗ per
+    # transaction, empty-input filters get ⊘, and write confirmations are consolidated into
+    # one line OUTSIDE the transaction instead of one line per element.
+    ("ActionLedger", "write confirmations consolidate into one line per submission"),
+    ("FlushActions", "the host flushes one write summary after the transaction"),
+    ("PipeNoInput", "a filter with zero input reports ⊘ instead of another 0"),
+    ("pinned — unpin it FIRST IF Revit allows", "delete skips name the real reason, no per-element line"),
 ]
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

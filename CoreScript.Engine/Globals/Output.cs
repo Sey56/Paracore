@@ -80,7 +80,11 @@ namespace CoreScript.Engine.Globals
             //   like .Select(rm => new { Area = rm.GetNum("Area", "m2", 3) }) therefore reaches
             //   here with the unit still attached — label the column "Area (m²)" so the number
             //   is never ambiguous. Tables whose columns carry no unit are left untouched.
-            if (type == TypeTable && toSerialize is System.Collections.IEnumerable rows && !(toSerialize is string))
+            // ⚠ Charts carry the SAME rows as their Table() twin, so they need the SAME
+            //   header labels: a chart total rendered as bare `Total` next to the table's
+            //   `Total (m²)` made the two disagree about what unit the number was in.
+            if ((type == TypeTable || type.StartsWith(ChartPrefix, StringComparison.Ordinal))
+                && toSerialize is System.Collections.IEnumerable rows && !(toSerialize is string))
             {
                 toSerialize = ApplyColumnUnits(rows);
             }

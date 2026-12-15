@@ -17,16 +17,14 @@ namespace CoreScript.Engine.Globals
             where T : Element
         {
             var list = elements.ToList();
-            if (!list.Any()) { ExecutionGlobals.TrackPipeline(0); return list; }
+            // No elements is not an ACTION and not a FILTER — emit no pipeline number at all.
+            if (!list.Any()) return list;
             var doc = list.First().Document;
             void Action() { foreach (var e in list) e.SetVal(name, value); }
-            try
-            {
-                if (doc.IsModifiable) Action();
-                else _ = Tx.Transact(doc, $"Set {name}", Action);
-                ExecutionGlobals.TrackPipeline(-3);
-            }
-            catch { ExecutionGlobals.TrackPipeline(-4); throw; }
+            // Tx.Transact emits the single ✓/✗ mark — one per write, never one per element.
+            if (doc.IsModifiable) Action();
+            else _ = Tx.Transact(doc, $"Set {name}", Action);
+            ExecutionGlobals.RecordAction("Set " + name, done: list.Count);
             return list;
         }
 
@@ -37,16 +35,14 @@ namespace CoreScript.Engine.Globals
             where T : Element
         {
             var list = elements.ToList();
-            if (!list.Any()) { ExecutionGlobals.TrackPipeline(0); return list; }
+            // No elements is not an ACTION and not a FILTER — emit no pipeline number at all.
+            if (!list.Any()) return list;
             var doc = list.First().Document;
             void Action() { foreach (var e in list) e.SetVal(name, value, unit); }
-            try
-            {
-                if (doc.IsModifiable) Action();
-                else _ = Tx.Transact(doc, $"Set {name}", Action);
-                ExecutionGlobals.TrackPipeline(-3);
-            }
-            catch { ExecutionGlobals.TrackPipeline(-4); throw; }
+            // Tx.Transact emits the single ✓/✗ mark — one per write, never one per element.
+            if (doc.IsModifiable) Action();
+            else _ = Tx.Transact(doc, $"Set {name}", Action);
+            ExecutionGlobals.RecordAction("Set " + name, done: list.Count);
             return list;
         }
 
@@ -57,16 +53,14 @@ namespace CoreScript.Engine.Globals
             where T : Element
         {
             var list = elements.ToList();
-            if (!list.Any()) { ExecutionGlobals.TrackPipeline(0); return list; }
+            // No elements is not an ACTION and not a FILTER — emit no pipeline number at all.
+            if (!list.Any()) return list;
             var doc = list.First().Document;
             void Action() { foreach (var e in list) e.SetVal(name, valueFactory(e)); }
-            try
-            {
-                if (doc.IsModifiable) Action();
-                else _ = Tx.Transact(doc, $"Set {name}", Action);
-                ExecutionGlobals.TrackPipeline(-3);
-            }
-            catch { ExecutionGlobals.TrackPipeline(-4); throw; }
+            // Tx.Transact emits the single ✓/✗ mark — one per write, never one per element.
+            if (doc.IsModifiable) Action();
+            else _ = Tx.Transact(doc, $"Set {name}", Action);
+            ExecutionGlobals.RecordAction("Set " + name, done: list.Count);
             return list;
         }
 
@@ -77,7 +71,8 @@ namespace CoreScript.Engine.Globals
             where T : Element
         {
             var list = elements.ToList();
-            if (!list.Any()) { ExecutionGlobals.TrackPipeline(0); return list; }
+            // No elements is not an ACTION and not a FILTER — emit no pipeline number at all.
+            if (!list.Any()) return list;
             var doc = list.First().Document;
             void Action()
             {
@@ -87,13 +82,10 @@ namespace CoreScript.Engine.Globals
                     e.SetVal(name, valueFactory(e, idx));
                 }
             }
-            try
-            {
-                if (doc.IsModifiable) Action();
-                else _ = Tx.Transact(doc, $"Set {name}", Action);
-                ExecutionGlobals.TrackPipeline(-3);
-            }
-            catch { ExecutionGlobals.TrackPipeline(-4); throw; }
+            // Tx.Transact emits the single ✓/✗ mark — one per write, never one per element.
+            if (doc.IsModifiable) Action();
+            else _ = Tx.Transact(doc, $"Set {name}", Action);
+            ExecutionGlobals.RecordAction("Set " + name, done: list.Count);
             return list;
         }
 
@@ -106,7 +98,8 @@ namespace CoreScript.Engine.Globals
             where T : Element
         {
             var list = elements.ToList();
-            if (!list.Any()) { ExecutionGlobals.TrackPipeline(0); return list; }
+            // No elements is not an ACTION and not a FILTER — emit no pipeline number at all.
+            if (!list.Any()) return list;
             var doc = list.First().Document;
             void Action()
             {
@@ -120,13 +113,10 @@ namespace CoreScript.Engine.Globals
                     t.SetVal(name, value);
                 }
             }
-            try
-            {
-                if (doc.IsModifiable) Action();
-                else _ = Tx.Transact(doc, $"Set Type {name}", Action);
-                ExecutionGlobals.TrackPipeline(-3);
-            }
-            catch { ExecutionGlobals.TrackPipeline(-4); throw; }
+            // Tx.Transact emits the single ✓/✗ mark — one per write, never one per element.
+            if (doc.IsModifiable) Action();
+            else _ = Tx.Transact(doc, $"Set Type {name}", Action);
+            ExecutionGlobals.RecordAction("Set type " + name, done: list.Count);
             return list;
         }
 
@@ -137,7 +127,8 @@ namespace CoreScript.Engine.Globals
             where T : Element
         {
             var list = elements.ToList();
-            if (!list.Any()) { ExecutionGlobals.TrackPipeline(0); return list; }
+            // No elements is not an ACTION and not a FILTER — emit no pipeline number at all.
+            if (!list.Any()) return list;
             var doc = list.First().Document;
             void Action()
             {
@@ -151,13 +142,10 @@ namespace CoreScript.Engine.Globals
                     t.SetVal(name, value, unit);
                 }
             }
-            try
-            {
-                if (doc.IsModifiable) Action();
-                else _ = Tx.Transact(doc, $"Set Type {name}", Action);
-                ExecutionGlobals.TrackPipeline(-3);
-            }
-            catch { ExecutionGlobals.TrackPipeline(-4); throw; }
+            // Tx.Transact emits the single ✓/✗ mark — one per write, never one per element.
+            if (doc.IsModifiable) Action();
+            else _ = Tx.Transact(doc, $"Set Type {name}", Action);
+            ExecutionGlobals.RecordAction("Set type " + name, done: list.Count);
             return list;
         }
     }

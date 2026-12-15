@@ -110,7 +110,8 @@ namespace CoreScript.Engine.Globals
             where T : class
         {
             var list = elements.ToList();
-            ExecutionGlobals.TrackPipeline(list.Count);
+            // Sorting is a transformation, not a filter — it neither adds nor removes
+            // elements, so it stays silent in the pipeline.
             _requireAnswerableName(list, name, "OrderByParam");
             bool isNumeric = IsNumericParamGeneric(list, name);
 
@@ -126,7 +127,7 @@ namespace CoreScript.Engine.Globals
             where T : class
         {
             var list = elements.ToList();
-            ExecutionGlobals.TrackPipeline(list.Count);
+            // Sorting is a transformation, not a filter — it stays silent in the pipeline.
             _requireAnswerableName(list, name, "OrderByParamDesc");
             bool isNumeric = IsNumericParamGeneric(list, name);
 
@@ -223,7 +224,7 @@ namespace CoreScript.Engine.Globals
                     obj.Count = g.Count();
                     return (object)obj;
                 }).ToList();
-            ExecutionGlobals.Current.Value?.PipelineDiagnostics.Add(results.Count);
+            ExecutionGlobals.TrackPipeline(results.Count);
             return results;
         }
 
@@ -266,7 +267,7 @@ namespace CoreScript.Engine.Globals
                     obj.Total = new UnitValue(total, rowUnit);
                     return (object)obj;
                 }).ToList();
-            ExecutionGlobals.Current.Value?.PipelineDiagnostics.Add(results.Count);
+            ExecutionGlobals.TrackPipeline(results.Count);
             return results;
         }
     }

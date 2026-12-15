@@ -38,13 +38,68 @@ namespace CoreScript.Engine.Globals
         };
 
         /// <summary>
-        /// Pipeline stage diagnostics — each stage of a fluent chain appends its item count.
-        /// Positive N = N items at this stage. 0 = empty. -1 = chart, -2 = table.
-        /// -3 = write success (✓), -4 = write failure (✗).
-        /// E.g. [0] means GetElements returned 0. [5, 3, -1] = 5 elements, 3 groups, chart.
-        /// [500, 50, -3, -3] = 500 walls, 50 filtered, two successful SetParams.
+        /// The filtering history of a submission — NOT a log of operations.
+        /// <para>
+        /// ⚠⚠ SEMANTICS (2026-12-15, user-directed redesign). The pipeline answers ONE question:
+        /// "how many elements passed from this filter to the next?" Actions and transformations
+        /// therefore do NOT contribute a number:
+        ///   • POSITIVE N / 0 — the count at a FILTER stage (GetElements source, WhereParam,
+        ///     Where, grouping). Counts are non-increasing: a filter removes elements or keeps
+        ///     them all, it can never manufacture more.
+        ///   • -1 = chart, -2 = table — a structured OUTPUT was rendered.
+        ///   • -3 = ✓, -4 = ✗ — ONE mark for the write PHASE (emitted by <see cref="Tx"/> per
+        ///     committed/rolled-back transaction, never one per element).
+        ///   • -5 = ⊘ — a filter was handed ZERO elements by the previous stage. It cannot
+        ///     filter nothing, so it is reported as "no input" rather than another misleading 0.
+        /// </para>
+        /// <para>
+        /// E.g. [0] = GetElements returned nothing. [34, 17, -3] = 34 columns found, filtered
+        /// to 17, one delete transaction succeeded. [34, 0, -5] = the first filter emptied the
+        /// set and the next filter had no input.
+        /// </para>
         /// </summary>
         public List<int> PipelineDiagnostics { get; } = new List<int>();
+
+        /// <summary>A filter was given zero elements by the previous stage (rendered ⊘).</summary>
+        internal const int PipeNoInput = -5;
+
+        /// <summary>
+        /// Per-run consolidation of write confirmations (see <see cref="ActionLedger"/>).
+        /// <para>
+        /// ⚠⚠ A TRANSACTION IS ONE ACTION (2026-12-15, user-directed). A mutating extension
+        /// used to Println a line for EVERY element, so `col.Delete()` inside a loop printed 17
+        /// near-identical lines while all 17 deletes shared ONE transaction. That contradicts the
+        /// transaction itself and floods the transcript. Mutators now RECORD here; the host calls
+        /// <see cref="FlushActions"/> once, after the transaction, to print a single summary line.
+        /// </para>
+        /// </summary>
+        internal ActionLedger Actions { get; } = new ActionLedger();
+
+        /// <summary>
+        /// Print the one consolidated write-summary line, if any, and reset the ledger. Called
+        /// by the host at the end of every submission on BOTH REPL funnels. Never throws.
+        /// </summary>
+        public void FlushActions()
+        {
+            if (!Actions.Any) return;
+            try { Println(Actions.Render()); }
+            catch { /* the summary is a diagnostic; it must never break a completed run */ }
+            finally { Actions.Clear(); }
+        }
+
+        /// <summary>
+        /// Record one mutator result into the current run's ledger. No-op without a script
+        /// context (e.g. a gallery tool tick) — a diagnostic must never break the write.
+        /// </summary>
+        internal static void RecordAction(string verb, int done = 0, int skipped = 0,
+                                          string? failure = null, string? reason = null)
+        {
+            Current.Value?.Actions.Record(verb, done, skipped, failure, reason);
+        }
+
+        /// <summary>Drop the ledger without printing — used by dry runs, whose writes are reverted
+        /// and must not be reported as having happened.</summary>
+        public void DiscardActions() => Actions.Clear();
 
         /// <summary>
         /// The script's events in the order they happened: <c>("text", message)</c> for each
@@ -98,10 +153,31 @@ namespace CoreScript.Engine.Globals
         /// <summary>
         /// Appends a diagnostic value to the pipeline diagnostics list.
         /// Thread-safe via AsyncLocal. Call from any extension method.
+        /// <para>
+        /// ⚠ A FILTER that receives zero elements from the previous stage must not report yet
+        /// another <c>0</c> — it never had anything to filter, so the extra zero looks like a
+        /// second filter that independently matched nothing. When a <c>0</c> count follows a
+        /// <c>0</c> count, record <see cref="PipeNoInput"/> (⊘) instead. The FIRST zero is kept:
+        /// that one is a real, informative empty result from a filter that had input.
+        /// Markers (-1 chart, -2 table, -3 ✓, -4 ✗, -5 ⊘) are skipped while looking back so an
+        /// output marker rendered between two filters cannot hide the empty-input case.
+        /// </para>
         /// </summary>
         public static void TrackPipeline(int diagnostic)
         {
-            Current.Value?.PipelineDiagnostics.Add(diagnostic);
+            var list = Current.Value?.PipelineDiagnostics;
+            if (list == null) return;
+            if (diagnostic == 0)
+            {
+                for (int i = list.Count - 1; i >= 0; i--)
+                {
+                    int prev = list[i];
+                    if (prev == 0) { list.Add(PipeNoInput); return; }
+                    if (prev > 0) break; // the previous stage had elements — this 0 is a real result
+                    // negative marker between filters — keep scanning for the last count
+                }
+            }
+            list.Add(diagnostic);
         }
 
         /// <summary>
@@ -125,16 +201,26 @@ namespace CoreScript.Engine.Globals
             if (pe == null) return pe;
             if (!pe.AlreadyTracked)
             {
-                TrackPipeline(pe.Count);
+                // A SOURCE reports its own count even when it is 0 — ⊘ is only for a FILTER
+                // that inherits an empty input, never for a fresh GetElements call.
+                Current.Value?.PipelineDiagnostics.Add(pe.Count);
                 pe.AlreadyTracked = true;
             }
             return pe;
         }
 
         /// <summary>
-        /// Injected by PipelineTrackingRewriter after intermediate LINQ methods (Where, Select, OrderBy, etc.).
-        /// Materializes the enumerable, pushes the count to PipelineDiagnostics,
-        /// and returns the materialized list for further chaining.
+        /// Injected by PipelineTrackingRewriter after intermediate LINQ methods (Select,
+        /// OrderBy, Skip, GroupBy, …). Materializes the enumerable so evaluation happens at a
+        /// fixed point and returns the snapshot for further chaining.
+        /// <para>
+        /// ⚠ DELIBERATELY SILENT IN THE PIPELINE (2026-12-15, user-directed redesign). These
+        /// methods are TRANSFORMATIONS, not filters: <c>Select</c> returns exactly as many rows
+        /// as it received; <c>Where</c>'s real count comes from <see cref="PipelineEnumerable{T}.Where"/>
+        /// (the DSL filter), not from this wrapper. Reporting here produced duplicate counts
+        /// (<c>34 → 34 → 17 → 17</c>) and a burst of <c>1</c>s for every <c>Skip(1)</c> inside a
+        /// loop. Only filters and the source emit numbers now.
+        /// </para>
         /// Idempotent: if the source is an AlreadyTracked PipelineEnumerable, returns it as-is.
         /// </summary>
         public static IEnumerable<T> TrackEnumerable<T>(IEnumerable<T> source)
@@ -142,9 +228,7 @@ namespace CoreScript.Engine.Globals
             if (source is PipelineEnumerable<T> pe && pe.AlreadyTracked)
                 return pe;
 
-            var list = source.ToList();
-            TrackPipeline(list.Count);
-            return list;
+            return source.ToList();
         }
 
         /// <summary>
@@ -152,13 +236,11 @@ namespace CoreScript.Engine.Globals
         /// wrapped call is OrderBy/OrderByDescending, keeping the static type
         /// IOrderedEnumerable&lt;T&gt; so a following .ThenBy() still compiles
         /// (the IEnumerable overload erased it and broke ThenBy with CS1061).
-        /// Materializes once, tracks the count, and returns an ordered snapshot.
+        /// Materializes once, stays silent in the pipeline, returns an ordered snapshot.
         /// </summary>
         public static IOrderedEnumerable<T> TrackEnumerable<T>(IOrderedEnumerable<T> source)
         {
-            var list = source.ToList();
-            TrackPipeline(list.Count);
-            return new OrderedSnapshot<T>(list);
+            return new OrderedSnapshot<T>(source.ToList());
         }
 
         /// <summary>Materialized, ordered sequence — the sorted order is fixed at
@@ -179,12 +261,17 @@ namespace CoreScript.Engine.Globals
         }
 
         /// <summary>
-        /// Injected by PipelineTrackingRewriter after terminal LINQ methods (First, Last, Single, etc.).
-        /// Pushes 1 (or 0 for null results) to PipelineDiagnostics and passes the item through.
+        /// Injected by PipelineTrackingRewriter after terminal LINQ methods (First, Last,
+        /// Single, etc.). Passes the item through unchanged.
+        /// <para>
+        /// ⚠ SILENT IN THE PIPELINE (2026-12-15). Taking one item is not a filter — it does not
+        /// narrow a collection that is being passed on, it ends it. Emitting 1/0 here was the
+        /// source of trailing "→ 1" noise and could also INCREASE the last reported count
+        /// (17 → 1 → 17), which the pipeline must never do.
+        /// </para>
         /// </summary>
         public static T TrackSingle<T>(T item)
         {
-            TrackPipeline(item == null ? 0 : 1);
             return item;
         }
 
@@ -381,8 +468,53 @@ namespace CoreScript.Engine.Globals
         public void Println(object message)
         {
             var text = message?.ToString() ?? "";
+            // ⚠ A LIST PRINTS AS ITS TYPE NAME (2026-12-15, live finding):
+            //   Println(el.GeometrySummary()) printed "System.Collections.Generic.List`1[System.Object]"
+            //   — the default Object.ToString of a List. A list of anonymous rows has no useful
+            //   ToString either. Say what it is and how to see it, instead of a type name.
+            var hint = DescribeUnprintableCollection(message);
+            // ⚠ REPLACE, not append: the default ToString here is the useless
+            //   "System.Collections.Generic.List`1[System.Object]" the hint exists to remove.
+            //   Leaving it as the first line makes the documented fix ("replaces that with …")
+            //   a lie and still shows the type name the agent was warned about.
+            if (hint != null) text = hint;
             RecordOutput("text", text);
             _context.Println(text);
+        }
+
+        /// <summary>
+        /// Returns a one-line hint when <paramref name="message"/> is a list/array of plain
+        /// objects (Object, an anonymous type, or anything whose ToString is its type name),
+        /// which would otherwise print as "System.Collections.Generic.List`1[System.Object]".
+        /// Null for everything else.
+        /// </summary>
+        internal static string? DescribeUnprintableCollection(object? message)
+        {
+            if (message is string || message is not System.Collections.IEnumerable) return null;
+            var t = message.GetType();
+            if (!t.IsGenericType) return null;
+            var def = t.GetGenericTypeDefinition();
+            if (def != typeof(List<>) && def != typeof(IEnumerable<>) && def != typeof(IReadOnlyList<>) && def != typeof(IList<>)) return null;
+            var elem = t.GetGenericArguments()[0];
+            // Only when the element's ToString is the default type name — a List<string> or
+            // List<int> prints its values fine.
+            // A list of anonymous rows (e.g. GeometrySummary()) has no useful ToString.
+            // A list of plain objects (Element, or an object whose ToString is the default type
+            // name) would print its type name too. List<string>/List<int> print fine.
+            bool anonymous = elem.IsDefined(typeof(System.Runtime.CompilerServices.CompilerGeneratedAttribute), false)
+                             && elem.Name.Contains("AnonymousType");
+            bool plainObject = elem == typeof(object);
+            bool defaultToString = false;
+            if (!anonymous && !plainObject)
+            {
+                var toString = elem.GetMethod("ToString", Type.EmptyTypes);
+                defaultToString = toString == null || toString.DeclaringType == typeof(object);
+            }
+            if (!anonymous && !plainObject && !defaultToString) return null;
+            int count = -1;
+            try { if (message is System.Collections.ICollection col) count = col.Count; } catch { }
+            string what = count >= 0 ? $"{count} row(s)" : "rows";
+            return $"↳ that is a list of {what}, not a table — use .Table() to display it (or .Select(...) to pick columns).";
         }
 
         public void Print(string message)
@@ -507,5 +639,66 @@ namespace CoreScript.Engine.Globals
                     SkipReason = "there is no active document"
                 };
         }
+    }
+
+    /// <summary>
+    /// Consolidates the confirmations of every mutating extension used in one submission.
+    /// <para>
+    /// Each mutator records a verb, how many elements it affected, how many it skipped and why;
+    /// the host prints ONE line at the end of the run (via <see cref="ExecutionGlobals.FlushActions"/>)
+    /// instead of letting a loop emit one near-identical line per element. Keyed by verb so a
+    /// script that both deletes and sets still gets at most one line per kind of action.
+    /// </para>
+    /// </summary>
+    internal sealed class ActionLedger
+    {
+        private sealed class Entry
+        {
+            public int Done;
+            public int Skipped;
+            public string? Failure;
+            public readonly List<string> Reasons = new List<string>();
+        }
+
+        private readonly Dictionary<string, Entry> _entries =
+            new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Record one mutator's result. Reasons are de-duplicated so 17 identical skips
+        /// collapse to a single phrase in the summary.</summary>
+        public void Record(string verb, int done = 0, int skipped = 0, string? failure = null,
+                           string? reason = null)
+        {
+            if (string.IsNullOrWhiteSpace(verb)) return;
+            if (!_entries.TryGetValue(verb, out var e))
+                _entries[verb] = e = new Entry();
+            e.Done += done;
+            e.Skipped += skipped;
+            if (!string.IsNullOrEmpty(failure)) e.Failure ??= failure;
+            if (!string.IsNullOrEmpty(reason) && !e.Reasons.Contains(reason)) e.Reasons.Add(reason);
+        }
+
+        public bool Any => _entries.Count > 0;
+
+        /// <summary>One line, e.g. "Delete: 12 element(s), 2 skipped (pinned)."</summary>
+        public string Render()
+        {
+            var parts = new List<string>();
+            foreach (var kv in _entries)
+            {
+                var e = kv.Value;
+                var s = kv.Key + ": " + e.Done + " element(s)";
+                if (e.Skipped > 0)
+                {
+                    s += ", " + e.Skipped + " skipped";
+                    if (e.Reasons.Count > 0) s += " (" + string.Join(", ", e.Reasons) + ")";
+                }
+                if (!string.IsNullOrEmpty(e.Failure)) s += " — failed: " + e.Failure;
+                s += ".";
+                parts.Add(s);
+            }
+            return string.Join("  ", parts);
+        }
+
+        public void Clear() => _entries.Clear();
     }
 }

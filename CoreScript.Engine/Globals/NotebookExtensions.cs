@@ -18,7 +18,7 @@ namespace CoreScript.Engine.Globals
             try
             {
                 var list = elements.ToList();
-                ExecutionGlobals.TrackPipeline(list.Count);
+                // Export is an ACTION, not a filter — no pipeline number.
                 if (!list.Any())
                 {
                     ScriptApi.Println($"[INFO] The collection is empty. Notebook '{notebookName}' was not created.");

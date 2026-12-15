@@ -19,12 +19,15 @@ namespace CoreScript.Engine.Globals
             where T : Element
         {
             var list = elements.ToList();
-            if (!list.Any()) { ExecutionGlobals.TrackPipeline(0); return elements; }
+            // No elements is not an ACTION and not a FILTER — emit no pipeline number at all.
+            if (!list.Any()) return elements;
 
             var doc = list.First().Document;
             var deleted = 0;
             var skipped = 0;
             var pinned = 0;
+            var panels = 0;
+            var curtainHosted = 0;
             var failures = new List<string>();
             void Action()
             {
@@ -32,12 +35,12 @@ namespace CoreScript.Engine.Globals
                 {
                     if (e == null || !e.IsValidObject || e.Id == ElementId.InvalidElementId) { skipped++; continue; }
                     if (e.Pinned) { pinned++; skipped++; continue; }
-                    if (e is Panel) { skipped++; continue; }
+                    if (e is Panel) { panels++; skipped++; continue; }
 
                     if (e is FamilyInstance fi)
                     {
                         if (fi.Host is Wall hostWall && hostWall.WallType.Kind == WallKind.Curtain)
-                        { skipped++; continue; }
+                        { curtainHosted++; skipped++; continue; }
                     }
 
                     try { doc.Delete(e.Id); deleted++; }
@@ -50,28 +53,33 @@ namespace CoreScript.Engine.Globals
                     }
                 }
             }
-            try
-            {
-                if (doc.IsModifiable) Action();
-                else _ = Tx.Transact(doc, "Delete Elements", Action);
-                ExecutionGlobals.TrackPipeline(-3);
-            }
-            catch { ExecutionGlobals.TrackPipeline(-4); throw; }
+            // The ✓/✗ mark is emitted by Tx.Transact itself — ONE per transaction, never one
+            // per element. This method only records WHAT happened for the host's single summary.
+            if (doc.IsModifiable) Action();
+            else _ = Tx.Transact(doc, "Delete Elements", Action);
 
-            try
+            // ⚠ NAME THE REAL CAUSE (2026-12-15, live finding). Only suggest unpinning when
+            //   something WAS pinned; a text note is never pinned and "unpin it" threw for it.
+            var reasons = new List<string>();
+            if (pinned > 0) reasons.Add(pinned + " pinned (unpin FIRST IF Revit allows; text notes cannot be pinned/unpinned)");
+            if (panels > 0) reasons.Add(panels + " panel(s) — delete the curtain system or wall, not its panels");
+            if (curtainHosted > 0) reasons.Add(curtainHosted + " curtain-wall hosted instance(s) — delete the host instead");
+            int other = skipped - pinned - panels - curtainHosted;
+            if (other > 0) reasons.Add(other + " other");
+            string? failureText = failures.Count > 0
+                ? string.Join("; ", failures)
+                : null;
+            ExecutionGlobals.RecordAction("Delete", done: deleted, skipped: skipped,
+                failure: failureText, reason: reasons.Count > 0 ? string.Join(", ", reasons) : null);
+
+            if (deleted == 0 && failures.Count > 0)
             {
-                if (deleted == 0 && failures.Count > 0)
-                {
-                    throw new InvalidOperationException(
-                        $"Delete failed for all {list.Count} element(s): {string.Join("; ", failures)}");
-                }
-                if (failures.Count > 0)
-                    ScriptApi.Println($"Delete: {deleted} deleted, failures: {string.Join("; ", failures)}");
-                else if (deleted == 0 && skipped > 0)
-                    ScriptApi.Println($"Delete: nothing deleted — all {skipped} element(s) were skipped ({pinned} pinned). Pinned elements are not deleted; unpin them first (e.Pinned = false inside Transact, then .Delete()).");
+                // A committed transaction that changed nothing emits no ✓ from Tx; make the
+                // total failure visible as the one ✗ for this action.
+                ExecutionGlobals.TrackPipeline(-4);
+                throw new InvalidOperationException(
+                    $"Delete failed for all {list.Count} element(s): {string.Join("; ", failures)}");
             }
-            catch (InvalidOperationException) { throw; }
-            catch { /* Println needs a script context; the deletion itself succeeded */ }
             return elements;
         }
 
@@ -88,8 +96,7 @@ namespace CoreScript.Engine.Globals
                 var uidoc = new UIApplication(doc.Application).ActiveUIDocument;
                 if (uidoc != null) uidoc.Selection.SetElementIds(list.Select(e => e.Id).ToList());
             }
-            ExecutionGlobals.TrackPipeline(list.Count);
-            return list;
+            return list; // UI action — not a filter, no pipeline number
         }
 
         /// <summary>
@@ -105,8 +112,7 @@ namespace CoreScript.Engine.Globals
                 var uidoc = new UIApplication(doc.Application).ActiveUIDocument;
                 if (uidoc != null) uidoc.ShowElements(list.Select(e => e.Id).ToList());
             }
-            ExecutionGlobals.TrackPipeline(list.Count);
-            return list;
+            return list; // UI action — not a filter, no pipeline number
         }
 
         /// <summary>
@@ -123,16 +129,11 @@ namespace CoreScript.Engine.Globals
                 if (view != null && view.CanEnableTemporaryViewPropertiesMode())
                 {
                     void Action() => view.IsolateElementsTemporary(list.Select(e => e.Id).ToList());
-                    try
-                    {
-                        if (doc.IsModifiable) Action();
-                        else _ = Tx.Transact(doc, "Isolate Elements", Action);
-                        ExecutionGlobals.TrackPipeline(-3);
-                    }
-                    catch { ExecutionGlobals.TrackPipeline(-4); throw; }
+                    // Tx.Transact emits the single ✓/✗ mark. No per-element text or count.
+                    if (doc.IsModifiable) Action();
+                    else _ = Tx.Transact(doc, "Isolate Elements", Action);
                 }
             }
-            ExecutionGlobals.TrackPipeline(list.Count);
             return list;
         }
 
@@ -153,17 +154,11 @@ namespace CoreScript.Engine.Globals
                     {
                         var doc = view.Document;
                         void Action() => view.HideElements(hideable);
-                        try
-                        {
-                            if (doc.IsModifiable) Action();
-                            else _ = Tx.Transact(doc, "Hide Elements", Action);
-                            ExecutionGlobals.TrackPipeline(-3);
-                        }
-                        catch { ExecutionGlobals.TrackPipeline(-4); throw; }
+                        if (doc.IsModifiable) Action();
+                        else _ = Tx.Transact(doc, "Hide Elements", Action);
                     }
                 }
             }
-            ExecutionGlobals.TrackPipeline(list.Count);
             return list;
         }
 
@@ -181,16 +176,10 @@ namespace CoreScript.Engine.Globals
                 {
                     var doc = view.Document;
                     void Action() => view.UnhideElements(list.Select(e => e.Id).ToList());
-                    try
-                    {
-                        if (doc.IsModifiable) Action();
-                        else _ = Tx.Transact(doc, "Unhide Elements", Action);
-                        ExecutionGlobals.TrackPipeline(-3);
-                    }
-                    catch { ExecutionGlobals.TrackPipeline(-4); throw; }
+                    if (doc.IsModifiable) Action();
+                    else _ = Tx.Transact(doc, "Unhide Elements", Action);
                 }
             }
-            ExecutionGlobals.TrackPipeline(list.Count);
             return list;
         }
     }

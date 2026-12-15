@@ -54,6 +54,8 @@ namespace CoreScript.Engine.Globals
         /// </param>
         /// <param name="viewName">
         /// Name of the view to export. <c>null</c> (the default) exports the active view.
+        /// Prefer <see cref="ExportView"/> with <c>kind</c> ("3D", "FloorPlan", "Section", …)
+        /// or <c>viewId</c> — names are whatever the user typed.
         /// </param>
         /// <param name="pixelSize">Longest-edge pixel size. Default 1200.</param>
         /// <param name="hideAnnotation">
@@ -80,10 +82,30 @@ namespace CoreScript.Engine.Globals
         /// </example>
         public static string ExportImage(string path, string? viewName = null, int pixelSize = 1200,
                                          bool hideAnnotation = true)
+            => ExportView(path, pixelSize, hideAnnotation, viewName: viewName);
+
+        /// <summary>
+        /// Exports a view to an image by <b>view KIND</b> rather than by name — the view names in
+        /// a project are whatever the user last typed, but the Revit API class is fixed.
+        /// <para>
+        /// <c>kind</c> is the Revit class name, case-insensitive and with or without the "View"
+        /// prefix: <c>3D</c>/<c>ThreeD</c>, <c>FloorPlan</c>, <c>CeilingPlan</c>, <c>Section</c>,
+        /// <c>Elevation</c>, <c>AreaPlan</c>, <c>Drafting</c>, <c>Sheet</c>/<c>DrawingSheet</c>,
+        /// <c>Walkthrough</c>, <c>Rendering</c>, <c>Legend</c>, <c>Schedule</c>. A kind that
+        /// matches more than one view is refused with the candidates listed (pass the exact
+        /// name to choose one) — it never silently exports "the first" plan.
+        /// </para>
+        /// <para>
+        /// <c>viewName</c> is still accepted (the original signature): a name, or "Name (ViewType)".
+        /// <c>viewId</c> (an <see cref="ElementId"/> or its integer value) picks one exact view.
+        /// </para>
+        /// </summary>
+        public static string ExportView(string path, int pixelSize = 1200, bool hideAnnotation = true,
+                                        string? kind = null, string? viewName = null, object? viewId = null)
         {
             if (string.IsNullOrWhiteSpace(path))
             {
-                throw new ArgumentException("ExportImage: a target path is required.", nameof(path));
+                throw new ArgumentException("ExportView: a target path is required.", nameof(path));
             }
 
             // ⚠⚠ THE IMAGE IS WRITTEN BY REVIT, NOT BY THIS METHOD. Refusing `System.IO` on the
@@ -99,18 +121,54 @@ namespace CoreScript.Engine.Globals
             }
 
             View? view = null;
-            if (string.IsNullOrWhiteSpace(viewName))
+            var allViews = new FilteredElementCollector(Doc)
+                .OfClass(typeof(View))
+                .Cast<View>()
+                .Where(v => !v.IsTemplate)
+                .ToList();
+            if (viewId != null)
+            {
+                // By id — the one unambiguous handle. Accepts an ElementId or a plain int/long.
+                ElementId eid = viewId is ElementId e ? e : new ElementId(Convert.ToInt64(viewId));
+                view = allViews.FirstOrDefault(v => v.Id == eid)
+                       ?? throw new InvalidOperationException(
+                           $"ExportView: no exportable view has id {eid}. Pass a view name, or a view kind such as '3D', 'FloorPlan', 'Elevation', 'Section', 'Sheet'.");
+            }
+            else if (!string.IsNullOrWhiteSpace(kind))
+            {
+                // ⚠ BY CLASS, NOT BY NAME (2026-12-15). The user renames views freely ("South
+                //   Facade", "A-101", "My 3D") — the name is not a contract, the Revit API class
+                //   is. `kind` names the class family, so it works whatever the views are called.
+                //   ViewType is the API's own classification of the view class (ViewPlan →
+                //   FloorPlan/CeilingPlan/AreaPlan, ViewSection → Section, View3D → ThreeD,
+                //   ViewSheet → DrawingSheet, …).
+                var __viewMatches = allViews.Where(v => MatchesViewKind(v, kind)).ToList();
+                if (__viewMatches.Count == 0)
+                {
+                    var have = allViews.Select(v => KindName(v.ViewType)).Distinct()
+                                       .OrderBy(n => n, StringComparer.OrdinalIgnoreCase);
+                    throw new InvalidOperationException(
+                        $"ExportView: no view of kind '{kind}'. Kinds in this document: {string.Join(", ", have)}.");
+                }
+                if (__viewMatches.Count > 1)
+                {
+                    // Several views of one kind (a building has many plans) — never guess. List
+                    // them so the caller can pick one by name (or id).
+                    var shown = __viewMatches.Take(12).Select(v => "'" + v.Name + "'").ToList();
+                    throw new InvalidOperationException(
+                        $"ExportView: {__viewMatches.Count} views are of kind '{kind}': {string.Join(", ", shown)}"
+                        + (__viewMatches.Count > 12 ? " …" : "")
+                        + ". Pass the exact name, or viewId, to choose one.");
+                }
+                view = __viewMatches[0];
+            }
+            else if (string.IsNullOrWhiteSpace(viewName))
             {
                 view = Doc.ActiveView;
             }
             else
             {
                 var wanted = viewName.Trim();
-                var allViews = new FilteredElementCollector(Doc)
-                    .OfClass(typeof(View))
-                    .Cast<View>()
-                    .Where(v => !v.IsTemplate)
-                    .ToList();
                 // ⚠ A VIEW NAME IS NOT UNIQUE. "02 - Ground Floor Plan" can be both a Floor Plan
                 //   and a Ceiling Plan; FirstOrDefault silently exported whichever came first.
                 //   Match the full "Name (ViewType)" form first (the form the hint below lists),
@@ -126,7 +184,7 @@ namespace CoreScript.Engine.Globals
                 {
                     var candidates = string.Join(", ", matches.Select(v => "'" + v.Name + " (" + v.ViewType + ")'"));
                     throw new InvalidOperationException(
-                        $"ExportImage: {matches.Count} views are named '{wanted}'. Pass the name with its type to choose one: {candidates}.");
+                        $"ExportView: {matches.Count} views are named '{wanted}'. Pass the name with its type to choose one: {candidates}.");
                 }
                 view = matches.FirstOrDefault();
             }
@@ -172,10 +230,17 @@ namespace CoreScript.Engine.Globals
                 }
 
                 var activeId = Doc.ActiveView?.Id;
-                var ordered = new FilteredElementCollector(Doc)
+                // ⚠⚠ GROUP BY VIEW KIND, NOT A FLAT LIST (2026-12-15). View names are whatever
+                //   the user typed ("A-101", "South Facade", "My 3D"), so a flat alphabetical
+                //   list of the first 24 names hid the 3D view, the sections and most plans
+                //   behind sheets and schedules. The Revit class is the stable fact: list the
+                //   views BY KIND, the active view first, and say how to export one by kind.
+                var exportable = new FilteredElementCollector(Doc)
                     .OfClass(typeof(View))
                     .Cast<View>()
                     .Where(Exportable)
+                    .ToList();
+                var ordered = exportable
                     .OrderBy(v => activeId != null && v.Id == activeId ? 0 : 1)
                     .ThenBy(v => v.Name, StringComparer.OrdinalIgnoreCase)
                     .ToList();
@@ -190,11 +255,23 @@ namespace CoreScript.Engine.Globals
                 //   then report more views missing than there are.
                 var hidden = ordered.Count - Math.Min(ordered.Count, showMax);
 
-                var hint = shown.Count > 0
-                    ? $" Exportable views include: {string.Join(", ", shown)}."
-                        + (hidden > 0 ? $" … and {hidden} more not shown." : "")
-                        + " Pass a name from the list, or 'Name (ViewType)' when one name appears more than once."
-                    : " This document has no exportable views.";
+                var kindLines = new List<string>();
+                foreach (var g in exportable.GroupBy(v => KindName(v.ViewType)).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+                {
+                    var names = g.Select(v => "'" + v.Name + "'").Distinct().Take(6).ToList();
+                    var distinctCount = g.Select(v => v.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+                    kindLines.Add($"{g.Key} ({distinctCount}): {string.Join(", ", names)}" + (distinctCount > 6 ? " …" : ""));
+                }
+
+                var hint = (kindLines.Count > 0
+                    ? " Views by kind — " + string.Join("; ", kindLines) + "."
+                        + " Export by KIND whatever the views are called: ExportView(path, kind: \"3D\") / \"FloorPlan\" / \"CeilingPlan\" / \"Section\" / \"AreaPlan\" / \"Sheet\" (or pass a viewId)."
+                    : " This document has no exportable views.")
+                    + (shown.Count > 0
+                        ? $" First {shown.Count} views: {string.Join(", ", shown)}."
+                            + (hidden > 0 ? $" … and {hidden} more not shown." : "")
+                            + " A view name is matched case-insensitively; when one name exists in two kinds pass 'Name (ViewType)'."
+                        : "");
 
                 throw new InvalidOperationException(
                     $"ExportImage: no view named '{viewName}' in this document.{hint}");
@@ -300,10 +377,22 @@ namespace CoreScript.Engine.Globals
             //   this can report "no file" while the file sits right there.
             var prefixes = stem == extensionless ? new[] { stem } : new[] { stem, extensionless };
 
+            // ⚠⚠ SAME STEM IN ONE FOLDER = THE WRONG PICTURE (2026-12-15). Revit names the
+            //   file `<stem> - <view name>.<ext>`. A caller exporting `{3D}` and then a plan to
+            //   the SAME base (`C://tmp//shot`) got the 3D image back a second time: the prefix
+            //   scan picked the newest match of `shot*`, which was the 3D file. Narrow the
+            //   match to the view actually exported first (the view name is in the file name);
+            //   only fall back to the bare prefix when Revit did not put the name in the file.
+            var safeName = string.Join("_", view.Name.Split(Path.GetInvalidFileNameChars()));
             var written = prefixes
                 .SelectMany(prefix => Directory.GetFiles(directory, prefix + "*"))
+                .Where(f => Path.GetFileName(f).IndexOf(safeName, StringComparison.OrdinalIgnoreCase) >= 0)
                 .OrderByDescending(File.GetLastWriteTimeUtc)
-                .FirstOrDefault();
+                .FirstOrDefault()
+                ?? prefixes
+                    .SelectMany(prefix => Directory.GetFiles(directory, prefix + "*"))
+                    .OrderByDescending(File.GetLastWriteTimeUtc)
+                    .FirstOrDefault();
 
             if (written == null)
             {
@@ -326,6 +415,30 @@ namespace CoreScript.Engine.Globals
             }
 
             return written;
+        }
+
+        /// <summary>The Revit API class name of a view kind, for error messages.</summary>
+        private static string KindName(ViewType vt) => vt.ToString();
+
+        /// <summary>
+        /// True when the view's API class matches a kind name — case-insensitive, with or
+        /// without the "View" prefix. Accepts both the ViewType value ("ThreeD", "FloorPlan")
+        /// and the friendly form ("3D", "Elevation", "Sheet").
+        /// </summary>
+        private static bool MatchesViewKind(View v, string kind)
+        {
+            var k = (kind ?? "").Trim();
+            if (k.Length == 0) return false;
+            if (k.StartsWith("View", StringComparison.OrdinalIgnoreCase)) k = k.Substring(4);
+            // "3D" is the Project Browser's label for a View3D; Revit's enum says "ThreeD".
+            if (k.Equals("3D", StringComparison.OrdinalIgnoreCase)) k = "ThreeD";
+            // A Sheet is a ViewSheet (ViewType.DrawingSheet).
+            if (k.Equals("Sheet", StringComparison.OrdinalIgnoreCase)) k = "DrawingSheet";
+            // Elevation and Section are both ViewSection subclasses; ViewType classifies both
+            // as "Section" (there is no ViewType.Elevation).
+            if (k.Equals("Elevation", StringComparison.OrdinalIgnoreCase)) k = "Section";
+            // A Schedule is a ViewSchedule (ViewType.Schedule or ScheduleSheetInstance etc.).
+            return v.ViewType.ToString().Equals(k, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>
@@ -382,7 +495,18 @@ namespace CoreScript.Engine.Globals
                 }
                 catch
                 {
-                    if (templateControlled) locked++;
+                    // ⚠ Only a category whose visibility the VIEW can control counts as a
+                    //   template lock. A few annotation categories (e.g. Rebar Set Toggle)
+                    //   throw for every view, template or not, because they have no per-view
+                    //   visibility at all. Counting those inflated the warning to 225 on a
+                    //   plan where only ~39 categories were genuinely locked. A successful
+                    //   read-back proves the category is per-view controllable.
+                    if (templateControlled)
+                    {
+                        bool controllable = false;
+                        try { _ = view.GetCategoryHidden(category.Id); controllable = true; } catch { }
+                        if (controllable) locked++;
+                    }
                 }
             }
             return hidden;

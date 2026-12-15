@@ -489,6 +489,21 @@ namespace CoreScript.Engine.Globals
                 report.EventsSeen = eventsSeen;
                 report.EventsOtherDocument = eventsOtherDocument;
 
+                // ⚠⚠ ONE PIPELINE MARK PER TRANSACTION (2026-12-15, user-directed). A write is
+                //   ONE action, so it gets ONE ✓/✗ — never one mark per element. A loop of 17
+                //   `.Delete()` calls inside one `Transact` shares this single transaction and
+                //   therefore produces a single mark. A committed transaction that changed
+                //   nothing (values already set, filter matched nothing) emits no mark at all,
+                //   so a ✓ never claims work that did not happen. Skips (read-only / no document)
+                //   are reported as text by the caller and emit no mark either.
+                if (!report.Skipped)
+                {
+                    if (report.Committed && report.TotalChanged > 0)
+                        ExecutionGlobals.TrackPipeline(-3);
+                    else if (!string.IsNullOrEmpty(report.Error) || report.RolledBack)
+                        ExecutionGlobals.TrackPipeline(-4);
+                }
+
                 // ⚠ SILENT ON SUCCESS (2026-11-03). The REPL displays the TxReport as the
                 //   return value of the Transact() call, so SafePrint-ing it here produced
                 //   the SAME text twice — once in printLog, once as the return value. On

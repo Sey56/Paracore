@@ -61,7 +61,8 @@ namespace CoreScript.Engine.Globals
         public PipelineEnumerable<T> Where(Func<T, bool> predicate)
         {
             var filtered = new PipelineEnumerable<T>(_items.Where(predicate));
-            ExecutionGlobals.Current.Value?.PipelineDiagnostics.Add(filtered._items.Count);
+            // Route through TrackPipeline so a filter fed zero elements gets ⊘, not another 0.
+            ExecutionGlobals.TrackPipeline(filtered._items.Count);
             filtered.AlreadyTracked = true;
             return filtered;
         }
@@ -72,7 +73,8 @@ namespace CoreScript.Engine.Globals
         public PipelineEnumerable<T> Where(Func<T, int, bool> predicate)
         {
             var filtered = new PipelineEnumerable<T>(_items.Where(predicate));
-            ExecutionGlobals.Current.Value?.PipelineDiagnostics.Add(filtered._items.Count);
+            // Route through TrackPipeline so a filter fed zero elements gets ⊘, not another 0.
+            ExecutionGlobals.TrackPipeline(filtered._items.Count);
             filtered.AlreadyTracked = true;
             return filtered;
         }

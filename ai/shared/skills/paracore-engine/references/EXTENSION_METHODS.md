@@ -610,7 +610,7 @@ element.Select()                      // select in UI, returns element (chainabl
 element.Zoom()                        // zoom to fit
 element.Isolate()                     // temporarily isolate in active view
 element.Hide() / element.Unhide()     // hide/unhide in active view
-element.Delete()                      // delete from document
+element.Delete()                      // delete from document; prints a confirmation line
 ```
 
 ---
@@ -960,7 +960,23 @@ Drop the `;` (`GetElements("Walls").Count()`) and the value is returned silently
 echo only runs for side-effect-free expressions (a trailing `wall.SetParam(...);` is NOT re-run).
 It fires only when the expression is the WHOLE submission — `var w = GetElements("Walls"); w.Count();`
 is not echoed (re-running `var w = …` would redeclare it), and neither is a trailing statement
-after other code.
+after other code. A submission that only DECLARES something (`var w = GetElements("Walls");`) is
+not echoed either, but it is not left silent: the engine names the variable and says a declaration
+has no value (`↳ nothing was returned: the last statement only DECLARES w …`).
+
+⚠ **A list of rows printed as a type name (2026-12-15).** `Println(w.GeometrySummary())` — or a
+bare `w.GeometrySummary()` — is a `List<object>` of rows whose default `ToString` is
+`System.Collections.Generic.List`1[System.Object]`. The engine now replaces that with
+`↳ that is a list of N row(s), not a table — use .Table() to display it (or .Select(...) to pick columns).`
+
+⚠ **`.Delete()` that deleted nothing says why (2026-12-15).** Pinned elements, curtain-wall panels
+and curtain-wall-hosted instances are skipped, not deleted — by BOTH the single-element
+`e.Delete()` and the collection `elements.Delete()`. The single call used to bypass the skip and
+delete a pinned text note that the bulk call left alone; the two paths now share the same rule.
+Both print a confirmation (`Delete: element <id>('<name>') deleted.` or a skip explanation). When
+nothing was deleted the message names the reason and says whether unpinning is the fix — and warns
+that some elements (text notes, for one) cannot be pinned or unpinned at all, so `e.Pinned = false`
+throws `Element cannot be pinned or unpinned.` for them.
 
 ### Element Retrieval
 
@@ -1399,7 +1415,7 @@ Called on an element or a collection: `GetElements("Walls").WhereParam(...)`. Th
 
 ### A.2 Global `ScriptApi` surface — no prefix
 
-**77 members · 62 distinct names · 7 source files.**
+**78 members · 63 distinct names · 7 source files.**
 
 Called bare, without a receiver: `Doc`, `GetElements<Wall>()`, `Transact(...)`. ⚠ These are NOT extension methods — the `this` test does not see them, which is why this half of the reference used to drift on its own.
 
@@ -1476,6 +1492,7 @@ Called bare, without a receiver: `Doc`, `GetElements<Wall>()`, `Transact(...)`. 
 | Member | Signature |
 | --- | --- |
 | `ExportImage` | `string ExportImage(string path, string? viewName = null, int pixelSize = 1200, bool hideAnnotation = true)` |
+| `ExportView` | `string ExportView(string path, int pixelSize = 1200, bool hideAnnotation = true, string? kind = null, string? viewName = null, object? viewId = null)` |
 
 #### `Globals/ScriptApi.cs`
 
