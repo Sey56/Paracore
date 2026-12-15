@@ -60,23 +60,35 @@ before publishing.
 
 ### 2.1 Parameter reads stop inventing values
 
-- **`GetNum` rejects non-numeric storage** (`0c440408`). A parameter backed by a string or an
-  ElementId used to be coerced into a number; it now raises instead of fabricating a measurement.
+- **`GetNum` rejects non-numeric storage** (`0c440408`). The concrete case was a Level such as
+  "Base Constraint": Revit's `AsDouble()` answers `0` for ElementId and String parameters, so it
+  read as a real numeric zero with no name guard firing — a plausible lie. `GetNum` now refuses at
+  the point of reading and names the correct accessor (`GetStr`). Numeric storage (Double and
+  Integer, including the Yes/No checkbox) stays allowed, and pack code keeps the released
+  contract so a numeric name probe still gets its harmless `0` on a miss.
 - **A filter value that names no element is flagged** (`4c2033f4`, `c50621a6`). When `WhereParam`
   exact-string equality is applied to an ElementId parameter (or the Level alias) and returns zero,
   the value is checked against the document catalogue. A value that cannot exist anywhere raises
   with the real names; a real value with no matching element still returns zero. Measured live:
   `"Ground Level"` is a real Level with no walls (must stay `0`); `"Level 1"` is not a Level (must
   raise). Free text, numeric and contains/starts operators are untouched.
-- **`CombinedParams()` reports one scope per element** (`df3f456d`). It previously emitted both
-  Instance and Type rows for every element — duplicating each row on an ElementType, and placing a
-  floor's instance `Thickness` beside the type's `Default Thickness` as though both described the
-  same element. Now Type rows appear only for ElementType and Instance rows only for instances.
+- **`CombinedParams()` now respects the scope of the element you asked for** (`df3f456d`).
+  Previously it emitted *both* Instance and Type rows for every element, which made no sense: on
+  an ElementType every row was duplicated (because `GetElementType()` returns the element itself),
+  and on a Floor instance it placed the instance `Thickness` beside the type's `Default Thickness`
+  as though both described the same element. Now the collection you write decides the scope:
+  `GetElements<Floor>().First().CombinedParams().Table()` lists Native and Instance parameters only
+  (a Floor is an instance), while `GetElements<FloorType>().First().CombinedParams().Table()` lists
+  Native and Type parameters only (a FloorType is a type) — no instance parameters. Native
+  properties are included in both because they are not strictly instance- or type-owned.
   Verified against FloorType 339, Floor 362453 and door 359614.
-- **Default `Table()` is honest for categories without Family/Type** (`3bc4c276`). Some Revit
-  categories declare no Family/Type parameter; asking `GetStr` for one raised. Column names are now
-  resolved from declared parameters, falling back to `Id | Name | Category` with Area in the
-  project's area unit.
+- **Default `Table()` no longer raises on a Room** (`3bc4c276`). The concrete failure was
+  `GetElements("Rooms").Table()`: the old code asked every instance for `GetStr("Family")` and
+  `GetStr("Type")`, and a Room declares neither, so it raised. Column names are now resolved from
+  the parameters the element actually declares, and `GetStr` is never called for an undeclared one.
+  When Family or Type is absent the table falls back to `Id | Name | Category`, adding `Area` in the
+  project's area unit (m² in a metric project, ft² in an imperial one). This was driven by Rooms but
+  applies to any category without Family/Type; both table entry points share the one implementation.
 - **One native property, not the whole table** (`14260a94`, perf). `GetStr` step 4,
   `_declaresParameter` and `_canResolveName` built all twelve `NativeProperties()` rows to read one
   name — including two central-model round trips. A name no element declared cost ~0.5 s, so
