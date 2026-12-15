@@ -496,5 +496,7 @@ the installed build; the extension is repackaged with no code change. The §2.6 
 was also checked live after installation — the room chain returns `[48 → 12 → 4 → table]`, a
 twelve-column delete returns `[29 → ✓ → 17]` with a single `Delete: 12 element(s).` line, and a
 no-op second run returns `[17 → 17]` with no mark. No known defect blocks the patch release.
+The `Println(list)` renderer added afterwards is **pending a live REPL check**: it passes a clean
+Release build and an 8/8 offline semantic probe, but has not yet been confirmed inside Revit.
 Post-patch enhancements are recorded in `paracore-mcp-core/ROADMAP.md` and are explicitly **not**
 part of this release.
