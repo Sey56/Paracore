@@ -106,34 +106,46 @@ namespace CoreScript.Engine.Globals
         /// Sorts ascending by a Revit parameter or C# property value.
         /// Automatically uses numeric sorting for Double/Integer parameters.
         /// </summary>
-        public static IEnumerable<T> OrderByParam<T>(this IEnumerable<T> elements, string name)
+        public static PipelineEnumerable<T> OrderByParam<T>(this IEnumerable<T> elements, string name)
             where T : class
         {
             var list = elements.ToList();
             // Sorting is a transformation, not a filter — it neither adds nor removes
-            // elements, so it stays silent in the pipeline.
+            // elements, so it stays silent in the pipeline while keeping the chain's
+            // provenance for a following Take/Skip/Where.
             _requireAnswerableName(list, name, "OrderByParam");
             bool isNumeric = IsNumericParamGeneric(list, name);
 
-            return isNumeric
+            var sorted = isNumeric
                 ? list.OrderBy(e => GetNumGeneric(e, name))
                 : list.OrderBy(e => GetStrGeneric(e, name));
+            return new PipelineEnumerable<T>(sorted)
+            {
+                FromPipeline = elements is PipelineEnumerable<T> pe && pe.FromPipeline,
+                AlreadyTracked = true
+            };
         }
 
         /// <summary>
         /// Sorts descending by a Revit parameter or C# property value.
         /// </summary>
-        public static IEnumerable<T> OrderByParamDesc<T>(this IEnumerable<T> elements, string name)
+        public static PipelineEnumerable<T> OrderByParamDesc<T>(this IEnumerable<T> elements, string name)
             where T : class
         {
             var list = elements.ToList();
-            // Sorting is a transformation, not a filter — it stays silent in the pipeline.
+            // Sorting is a transformation, not a filter — it stays silent in the pipeline
+            // while keeping the chain's provenance for a following Take/Skip/Where.
             _requireAnswerableName(list, name, "OrderByParamDesc");
             bool isNumeric = IsNumericParamGeneric(list, name);
 
-            return isNumeric
+            var sorted = isNumeric
                 ? list.OrderByDescending(e => GetNumGeneric(e, name))
                 : list.OrderByDescending(e => GetStrGeneric(e, name));
+            return new PipelineEnumerable<T>(sorted)
+            {
+                FromPipeline = elements is PipelineEnumerable<T> pe && pe.FromPipeline,
+                AlreadyTracked = true
+            };
         }
 
         private static bool IsNumericParamGeneric<T>(List<T> elements, string name) where T : class

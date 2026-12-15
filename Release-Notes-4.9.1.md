@@ -60,12 +60,12 @@ before publishing.
 
 ### 2.1 Parameter reads stop inventing values
 
-- **`GetNum` rejects non-numeric storage** (`0c440408`). The concrete case was a Level such as
-  "Base Constraint": Revit's `AsDouble()` answers `0` for ElementId and String parameters, so it
-  read as a real numeric zero with no name guard firing — a plausible lie. `GetNum` now refuses at
-  the point of reading and names the correct accessor (`GetStr`). Numeric storage (Double and
-  Integer, including the Yes/No checkbox) stays allowed, and pack code keeps the released
-  contract so a numeric name probe still gets its harmless `0` on a miss.
+- **`GetNum` rejects non-numeric storage** (`0c440408`). The concrete case was a Wall's
+  "Base Constraint" (an ElementId parameter): Revit's `AsDouble()` answers `0` for ElementId and
+  String parameters, so it read as a real numeric zero with no name guard firing — a plausible
+  lie. `GetNum` now refuses at the point of reading and names the correct accessor (`GetStr`).
+  Numeric storage (Double and Integer, including the Yes/No checkbox) stays allowed, and pack
+  code keeps the released contract so a numeric name probe still gets its harmless `0` on a miss.
 - **A filter value that names no element is flagged** (`4c2033f4`, `c50621a6`). When `WhereParam`
   exact-string equality is applied to an ElementId parameter (or the Level alias) and returns zero,
   the value is checked against the document catalogue. A value that cannot exist anywhere raises
@@ -81,14 +81,21 @@ before publishing.
   (a Floor is an instance), while `GetElements<FloorType>().First().CombinedParams().Table()` lists
   Native and Type parameters only (a FloorType is a type) — no instance parameters. Native
   properties are included in both because they are not strictly instance- or type-owned.
-  Verified against FloorType 339, Floor 362453 and door 359614.
+  Verified live on Floor 673215 and FloorType 86313.
 - **Default `Table()` no longer raises on a Room** (`3bc4c276`). The concrete failure was
   `GetElements("Rooms").Table()`: the old code asked every instance for `GetStr("Family")` and
   `GetStr("Type")`, and a Room declares neither, so it raised. Column names are now resolved from
   the parameters the element actually declares, and `GetStr` is never called for an undeclared one.
-  When Family or Type is absent the table falls back to `Id | Name | Category`, adding `Area` in the
-  project's area unit (m² in a metric project, ft² in an imperial one). This was driven by Rooms but
-  applies to any category without Family/Type; both table entry points share the one implementation.
+  A parameter that exists but holds no value is not a real Family/Type either: Rooms and Views
+  declare `Family Name` / `Type Name` as empty strings, which used to leave blank Family/Type
+  cells and skip the fallback. Columns are chosen from the first element's real values and
+  declared parameters: elements with Family/Type values show `Id | Family | Type | Category`;
+  elements without them that declare `Area` (Rooms, Areas) show `Id | Name | Area | Category`
+  with the area in the project's area unit (m² in a metric project, ft² in an imperial one);
+  any other category without Family/Type (Views, Materials, Reference Planes, Pipe Segments, …)
+  keeps `Id | Family | Type | Category` with blank Family/Type cells — a shape that works for
+  categories we have never seen, and never asks for a parameter the category does not declare.
+  Both table entry points share the one implementation.
 - **One native property, not the whole table** (`14260a94`, perf). `GetStr` step 4,
   `_declaresParameter` and `_canResolveName` built all twelve `NativeProperties()` rows to read one
   name — including two central-model round trips. A name no element declared cost ~0.5 s, so
@@ -120,11 +127,13 @@ before publishing.
   the number or the text itself (never `{"Value": …, "Unit": …}`). `SumParam` and
   `GroupByParam(...).Total` carry their unit the same way.
 - **`GetElements("Rooms").Table()` shows the adapted columns.** The default table for a
-  category without Family/Type parameters was documented as `Id | Name | Area (m²) | Category`
-  but returned `Id | Family | Type | Category` with empty Family/Type cells: a
-  `PipelineEnumerable<Room>` is not `IEnumerable<Element>` by a user-defined conversion, so the
-  element branch was skipped and the generic parameter-dump path ran instead. Any sequence of
-  elements now takes the element branch whatever its static type.
+  category without real Family/Type values is chosen from what the element actually carries:
+  `GetElements("Rooms").Table()` renders `Id | Name | Area (m²) | Category`, while a category
+  without Family/Type and without Area (Views, Materials, Reference Planes, …) renders
+  `Id | Family | Type | Category` with blank Family/Type cells. The earlier blank Family/Type
+  cells came from `AdaptElementsForTable` treating a declared-but-empty `Family Name` /
+  `Type Name` parameter as a real Family/Type; a value check fixes it. Any sequence of elements
+  takes the element branch whatever its static type.
 - **Table cell edits write back in the unit the column was rendered in.** When you edit a numeric
   cell in the desktop table, the number you type is interpreted in that column's unit — project
   units for a project-unit column, or the explicit unit the column was labelled with. The unit
@@ -135,11 +144,6 @@ before publishing.
   tables. The engine now records the ordered text/table events (`output_sequence` on the REPL and
   script responses) and the summariser replays them in order. An older add-in that sends no field
   still gets the old text-first layout.
-- **A trailing statement ending in `;` is no longer silent.** `GetElements("Walls").Count();`
-  printed nothing because C# discards an expression statement's value. A pure trailing expression
-  is now evaluated and echoed with a note saying to drop the `;` (or `Println` it). Side-effecting
-  statements are never re-run, and the echo only fires when the expression is the whole
-  submission (a `var w = …; w.Count();` pair is not echoed).
 - **`BuiltInParams` lists `Category` once.** Revit exposes it through two built-in definitions
   (`ELEM_CATEGORY_PARAM_MT` and `ELEM_CATEGORY_PARAM`) with the same value; the shared duplicate
   rule used by `InstanceParams`/`Peek`/`CombinedParams` now applies here too.
@@ -197,8 +201,9 @@ before publishing.
   `CollectionUIExtensions.cs`). An empty `catch { }` counted nothing, so a delete that failed for
   every element committed an unchanged transaction and read as success. It now counts deleted /
   skipped / pinned and records failure reasons: all-failed throws `Delete failed for all N
-  element(s): …`; all-skipped prints `nothing deleted — all N were skipped (N pinned)` with the
-  unpin instruction. Pinned skips count as skipped, not failures.
+  element(s): …`; an all-skipped delete leaves every element in place and reports through the
+  consolidated ledger line, e.g. `Delete: 0 element(s), 3 skipped (3 pinned (unpin FIRST IF Revit
+  allows; text notes cannot be pinned/unpinned)).` Pinned skips count as skipped, not failures.
 - **`ExportImage` resolves view names properly** (`0dd08ee4`, `ScriptApi.ViewExport.cs`). A view
   name is not unique — the test model has three views named `02 - Ground Floor Plan` (FloorPlan,
   CeilingPlan, EngineeringPlan). `FirstOrDefault` silently exported whichever came first.
@@ -218,10 +223,14 @@ The pipeline recorded every LINQ call. `Select` echoed the count it received, a 
 `[34 → 34 → 17 → 17 → 1 → … → 17]` and a page of near-identical `Delete: element … deleted.`
 lines from inside one transaction.
 
-- Only the source and DSL filters (`GetElements`, `WhereParam`, `Where`, `GroupByParam`) emit
-  counts. Transformations (`Select`, `OrderBy`, `Skip`, …) and terminals (`First`, …) are silent:
+- Only the source, DSL filters (`GetElements`, `WhereParam`, `Where`, `GroupByParam`) and the
+  narrowing LINQ operators (`Take`, `Skip`, `TakeWhile`, `SkipWhile`, `Distinct`, `OfType`)
+  emit counts. Transformations (`Select`, `OrderBy`, …) and terminals (`First`, …) are silent:
   they do not filter, so a count would either echo the previous stage or, for `Concat`/`Zip`,
-  increase — which the history must never do.
+  increase — which the history must never do. A narrowing operator reports only on a chain that
+  started at `GetElements`: `GetElements("Walls").Select(w => new { w.Id }).Take(2).Table()` reads
+  `Pipeline: [198 → 2 → table]`, while the same LINQ on a plain `List` stays silent (so a
+  `Skip(1)` inside a loop emits no burst of numbers).
 - `Tx.Transact` emits **one** `✓`/`✗` for the whole transaction, never one per element. A committed
   transaction that changed nothing emits no mark.
 - A filter handed zero elements by the previous filter emits `⊘` (`-5`), not a second `0`. A `0`
@@ -230,8 +239,11 @@ lines from inside one transaction.
   instance) — it previously removed a pinned text note with no output. Both forms record into a
   per-run action ledger; the host prints **one** line after the transaction
   (`Delete: 12 element(s).`) and nothing from inside it. Dry runs discard the ledger.
-- REPL output: a declaration-only submission names the variable it created; `Println(list)` and a
-  returned list of rows show a `.Table()` hint instead of a `List<object>` type name.
+- REPL output carries only what the script itself printed or returned. A declaration
+  (`var w = GetElements("Walls");`) or a statement ending in `;` prints nothing — no hint text is
+  injected into an empty output. The last-expression rule (drop the `;` to return a value; use
+  `Println(...)` to print from a statement; use `.Table()` for a list of rows) is documented in
+  `EXTENSION_METHODS.md` and the served skills instead.
 
 Live on Revit 2025 `ForTesting.rvt`:
 `GetElements("Rooms").WhereParam("Area","<",6,"m2").WhereParam("Level","02 - Ground Floor Plan").Select(…).Table()`
@@ -315,12 +327,15 @@ from `(Floor Plan)` to the real Revit value `(FloorPlan)`.
 
 ### 5.3 Reflection boundaries are stated up front
 
-`mcp_core/server.py` `COMMON_RULES`. An agent could previously spend several calls discovering that
-`GetType().Name`, `Type.GetType`, `Activator`, `.Assembly`, `GetMethod(s)`, `BindingFlags`,
-`dynamic` and `System.Reflection` are refused by the sandbox. The guidance now names those patterns
-and gives the supported alternatives: typed checks (`x is Wall`), `GetTypeStr/Num/Val/Int`,
-`NativeProperties()`, `ReflectionProperties()`, `GetElementType()` and `ex.Message`. The refusal is
-a hard engine boundary, not a style rule.
+`mcp_core/server.py` `COMMON_RULES`. An agent could previously spend several calls discovering
+which reflection APIs are refused by the sandbox. The guidance now names them up front and states
+that `GetType().Name` IS allowed (it only reads a type name), while `Type.GetType`, `Activator`,
+`.Assembly`, `AppDomain`, `GetTypes`, `GetMethod(s)`, `GetProperty`/`GetField`/`GetMember(s)`,
+`GetConstructor(s)`, `BindingFlags`, `MethodInfo`, `InvokeMember`, `dynamic` declarations and
+`System.Reflection` are refused. It also gives the supported alternatives: typed checks
+(`x is Wall`), `GetTypeStr/Num/Val/Int`, `NativeProperties()`, `ReflectionProperties()`,
+`ReflectionMethods()`, `GetElementType()` and `ex.Message`. The refusal is a hard engine boundary,
+not a style rule.
 
 ### 5.4 Skills and roadmap
 
@@ -358,19 +373,29 @@ not code.
 
 ### 6.2 Live results — installed build, Revit 2025, `ForTesting.rvt`
 
+All rows below were run live against the installed build through the Paracore-Gen MCP route
+(Revit 2025, 48 rooms / 198 walls / 9 levels). REPL-playground-only claims (the `Pipeline:` line,
+`⊘`, the one-line write summary) were checked separately in the desktop app's REPL playground.
+
 | check | result |
 |---|---|
-| connection | `ping` connected; `get_context`: 198 walls, 48 rooms, 9 levels |
+| connection | `ping` connected; 198 walls, 48 rooms, 9 levels |
 | ambiguous view name | `export_view("02 - Ground Floor Plan")` refused, listing all 3 candidates with types |
 | canonical view name | `export_view("02 - Ground Floor Plan (FloorPlan)", "tags")` exported; warning: **220** categories locked |
-| same view, `model` mode | warning: **225** categories locked |
 | no-template view | `01 - Basement Floor Plan (FloorPlan)` exported with **no** warning |
-| pinned delete | 3 all-pinned elements: "nothing deleted — all 3 were skipped (3 pinned)"; all 3 ids still exist |
-| plain write | `Comments` `'' → 'PC-LIVE-TEST' → ''`, restored; no residue |
-| success delete | temp model line created then deleted, net zero; walls 198, rooms 48 unchanged |
-| charts | Bar `Count 48, Total 792.66…`; Pie `Count 39`; Line `Count 198, Total 709.86…` — all with rows and totals |
-| reflection guard | `GetType().Name` refused with the typed-check alternative |
-| extension wire format | `source=VSCode`, `parameters_json="[]"`, one and two `.cs` files → `is_success=true`, `…WALL(S)=198` |
+| `GetNum` non-numeric | Wall `GetNum("Base Constraint")` refused: "this parameter stores an ElementId … use GetStr" |
+| `GetNum`/`GetStr` unit parity | Room 478562: `GetNum("Area")` = `GetStr("Area")` = `4.3910476878614375`; `GetNum("Area","ft2")` = `47.26484394764086` |
+| unknown filter value | `WhereParam("Level","Level 1")` raised; real "Ground Level" returned `0` |
+| `CombinedParams` scope | Floor 673215: Native + Instance rows only; FloorType 86313: Native + Type rows only |
+| grouped/chart data | `GroupByParam("Level","Area","m2").Table()` header `Total (m²)`; a `SumParam("Area","m2")` projection header `Total (m²)` with `792.660409665185`; Bar/Pie/Line charts returned rows and totals (Bar Count 48, Total 792.6604096651853; Line Count 198, Total 709.8646927290051) |
+| `BuiltInParams` | `Category` appears once |
+| `GetType().Name` | allowed → `Wall`; `GetMethod(...)` refused |
+| Files facade | wrote/read/deleted a file in `AgentWorkspace`; write into the Revit Addins folder refused |
+| output order | `Println("before"); …Table(); Println("after")` returned before → table → after |
+| compile error mapping | missing `;` on user line 5 reported `script(5,10)` with the caret under the line |
+| sandbox refusal | single `❌ REFUSED BY THE SCRIPT SANDBOX` (no double prefix) |
+| pinned delete (single) | pinned text note 629978: skipped, still exists; ledger line `Delete: 0 element(s), 1 skipped (pinned — …)` |
+| pinned delete (bulk) | 3 pinned text notes: `Delete: 0 element(s), 3 skipped (3 pinned (…))`; all 3 ids still exist |
 
 The extension's gRPC surface was checked against the desktop app's because both talk to the same
 Revit engine but keep separate clients. The proto files are byte-identical (`5468d757…e211d0`), the
@@ -426,8 +451,9 @@ In-tree fixes shipped in `0dd08ee4` (3): bulk-delete reporting, `ExportImage` vi
 template-lock annotation warning (§2.5).
 
 Pipeline and write output (§2.6): `add571d3` — filters-only counts, one write mark per transaction,
-`⊘` for an empty-input filter, single/bulk `Delete` sharing the skip rule, the consolidated
-write-summary ledger, and the REPL declaration / list hints.
+`⊘` for an empty-input filter, single/bulk `Delete` sharing the skip rule, and the consolidated
+write-summary ledger. Narrowing operators (`Take`, `Skip`, …) reporting their count on a
+`GetElements` chain is a later in-tree change on top of this inventory.
 
 Units and rounding (§2.2): a later change on top of this inventory — `GetNum` returns the project's
 display unit when no unit is given, tables show the full value and label the unit in the header,

@@ -198,11 +198,11 @@ namespace CoreScript.Engine.Globals
         /// Filters a collection of FamilyInstance elements to only standard doors,
         /// excluding Curtain Wall hosted panels.
         /// </summary>
-        public static IEnumerable<FamilyInstance> StandardDoor(this IEnumerable<FamilyInstance> elements)
+        public static PipelineEnumerable<FamilyInstance> StandardDoor(this IEnumerable<FamilyInstance> elements)
         {
-            var list = elements.Where(fi => fi.IsStandardDoor()).ToList();
-            ExecutionGlobals.TrackPipeline(list.Count);
-            return list;
+            var src = elements as List<FamilyInstance> ?? elements.ToList();
+            var list = src.Where(fi => fi.IsStandardDoor()).ToList();
+            return ExecutionGlobals.TrackFilter(elements, list);
         }
     }
 }

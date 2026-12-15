@@ -351,11 +351,31 @@ namespace CoreScript.Engine.Globals
         }
 
         /// <summary>
+        /// True when the element declares <paramref name="name"/> AND holds a non-empty value
+        /// for it. A declared-but-empty parameter (Room's "Family Name", View's "Type Name")
+        /// is not a real Family/Type.
+        /// </summary>
+        private static bool HasNonEmptyValue(Element e, string name)
+        {
+            try
+            {
+                string text = e.GetStr(name);
+                return !string.IsNullOrWhiteSpace(text);
+            }
+            catch { return false; }
+        }
+
+        /// <summary>
         /// Adapts a Revit element collection to a compact, honest table. The usual shape is
-        /// Id | Family | Type | Category. When the collection does not declare Family or Type
-        /// it falls back to Id | Name | Category and adds Area when declared. The choice is
-        /// driven by declared parameters, not by category names, and no missing parameter is
-        /// ever asked of GetStr — that is what made a default table raise on element sets.
+        /// Id | Family | Type | Category. When the element carries no real Family/Type VALUE
+        /// (Rooms and Views declare the parameters but leave them empty) the columns are chosen
+        /// by what the category actually has: an Area-bearing element (Room, Area) gets
+        /// Id | Name | Area | Category; any other element keeps Id | Family | Type | Category
+        /// with blank Family/Type cells, so a category that declares neither Area nor
+        /// Family/Type still renders without asking GetStr for a parameter it does not have.
+        /// The choice is driven by declared parameters and their first value, not by category
+        /// names, and no missing parameter is ever asked of GetStr — that is what made a
+        /// default table raise on element sets.
         /// Returns <c>null</c> for an empty collection.
         /// <para>THE single implementation for both table entry points — the static
         /// <c>ScriptApi.Table(IEnumerable&lt;Element&gt;)</c> overload and the <c>.Table()</c>
@@ -381,10 +401,16 @@ namespace CoreScript.Engine.Globals
                     : new[] { "Type", "Type Name" })
                 .FirstOrDefault(first.HasParam);
 
-            bool hasFamily = familyName != null;
-            bool hasType = typeName != null;
-            bool useFallback = !hasFamily || !hasType;
-            bool hasArea = useFallback && first.HasParam("Area");
+            // ⚠⚠ A DECLARED PARAMETER IS NOT A VALUE (2026-12-15, live). Room and View declare
+            //   "Family Name"/"Type Name" but leave them empty, so testing only HasParam claimed
+            //   a Family/Type existed, emitted blank columns and skipped the Area fallback. A
+            //   Family/Type column is real only when the element actually carries a value.
+            bool hasFamily = familyName != null && HasNonEmptyValue(first, familyName);
+            bool hasType = typeName != null && HasNonEmptyValue(first, typeName);
+            // No real Family/Type: an Area-bearing element (Room, Area) gets the compact quantity
+            // view; everything else keeps the standard four columns with blank Family/Type cells.
+            bool useAreaFallback = !hasFamily && !hasType && first.HasParam("Area");
+            bool hasArea = useAreaFallback;
 
             // An unlabeled number is an ambiguous number. Label the default Area column with
             // the project's own unit ("Area (m²)" in metric, "Area (ft²)" in imperial) so a
@@ -406,10 +432,16 @@ namespace CoreScript.Engine.Globals
             return list.Select(e =>
             {
                 var row = new Dictionary<string, object> { ["Id"] = e.Id.Value };
-                if (useFallback) row["Name"] = TableColumn(e, "Name");
-                if (hasFamily) row["Family"] = TableColumn(e, familyName!);
-                if (hasType) row["Type"] = TableColumn(e, typeName!);
-                if (hasArea) row[areaHeader] = TableArea(e);
+                if (useAreaFallback)
+                {
+                    row["Name"] = TableColumn(e, "Name");
+                    row[areaHeader] = TableArea(e);
+                }
+                else
+                {
+                    row["Family"] = hasFamily ? TableColumn(e, familyName!) : "";
+                    row["Type"] = hasType ? TableColumn(e, typeName!) : "";
+                }
                 row["Category"] = e.Category?.Name ?? "";
                 return (object)row;
             });

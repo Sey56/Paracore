@@ -202,7 +202,7 @@ namespace CoreScript.Engine.Globals
         /// <summary>
         /// Filters a collection by a Revit parameter value (string equality).
         /// </summary>
-        public static IEnumerable<T> WhereParam<T>(this IEnumerable<T> elements, string name, string value)
+        public static PipelineEnumerable<T> WhereParam<T>(this IEnumerable<T> elements, string name, string value)
             where T : Element
         {
             var src = elements as List<T> ?? elements.ToList();
@@ -212,28 +212,26 @@ namespace CoreScript.Engine.Globals
             // _requireKnownReferenceValue. Free-text names are left alone by the helper.
             if (list.Count == 0)
                 ElementExtensions._requireKnownReferenceValue(src, name, value, "WhereParam");
-            ExecutionGlobals.TrackPipeline(list.Count);
-            return list;
+            return ExecutionGlobals.TrackFilter(elements, list);
         }
 
         /// <summary>
         /// Filters a collection by a Revit parameter value using a numeric comparison.
         /// </summary>
-        public static IEnumerable<T> WhereParam<T>(this IEnumerable<T> elements, string name, double value, string unit = "")
+        public static PipelineEnumerable<T> WhereParam<T>(this IEnumerable<T> elements, string name, double value, string unit = "")
             where T : Element
         {
             var src = elements as List<T> ?? elements.ToList();
             ElementExtensions._requireDeclaredParameter(src, name, "WhereParam");
             var internalValue = string.IsNullOrEmpty(unit) ? value : value.InputUnit(unit);
             var list = src.Where(e => Math.Abs(e.GetNumInternal(name) - internalValue) < 0.001).ToList();
-            ExecutionGlobals.TrackPipeline(list.Count);
-            return list;
+            return ExecutionGlobals.TrackFilter(elements, list);
         }
 
         /// <summary>
         /// Filters a collection by a Revit parameter using a comparison operator (>, <, >=, <=, !=).
         /// </summary>
-        public static IEnumerable<T> WhereParam<T>(this IEnumerable<T> elements, string name, string op, double value, string unit = "")
+        public static PipelineEnumerable<T> WhereParam<T>(this IEnumerable<T> elements, string name, string op, double value, string unit = "")
             where T : Element
         {
             var src = elements as List<T> ?? elements.ToList();
@@ -249,15 +247,14 @@ namespace CoreScript.Engine.Globals
                 "!=" or "not" or "notequal" => src.Where(e => Math.Abs(e.GetNumInternal(name) - internalValue) >= 0.001),
                 _ => src.Where(e => Math.Abs(e.GetNumInternal(name) - internalValue) < 0.001),
             }).ToList();
-            ExecutionGlobals.TrackPipeline(list.Count);
-            return list;
+            return ExecutionGlobals.TrackFilter(elements, list);
         }
 
         /// <summary>
         /// Filters a collection by a Revit parameter using a string comparison
         /// (contains, starts, ends, notcontains, etc.).
         /// </summary>
-        public static IEnumerable<T> WhereParam<T>(this IEnumerable<T> elements, string name, string op, string value)
+        public static PipelineEnumerable<T> WhereParam<T>(this IEnumerable<T> elements, string name, string op, string value)
             where T : Element
         {
             var src = elements as List<T> ?? elements.ToList();
@@ -273,8 +270,7 @@ namespace CoreScript.Engine.Globals
                 "notends" => src.Where(e => !((string)e.GetStr(name)).EndsWith(value, StringComparison.OrdinalIgnoreCase)),
                 _ => src.Where(e => ((string)e.GetStr(name)).Equals(value, StringComparison.OrdinalIgnoreCase)),
             }).ToList();
-            ExecutionGlobals.TrackPipeline(list.Count);
-            return list;
+            return ExecutionGlobals.TrackFilter(elements, list);
         }
 
         /// <summary>
@@ -286,15 +282,15 @@ namespace CoreScript.Engine.Globals
         /// BuiltInCategory name (e.g. "OST_StructuralFraming").
         /// <para>Example: GetElements&lt;Element&gt;().WhereCategory("Structural Framing", "Structural Columns", "Floors").Zoom().Isolate()</para>
         /// </summary>
-        public static IEnumerable<T> WhereCategory<T>(this IEnumerable<T> elements, params string[] categories)
+        public static PipelineEnumerable<T> WhereCategory<T>(this IEnumerable<T> elements, params string[] categories)
             where T : Element
         {
-            var list = elements.Where(e =>
+            var src = elements as List<T> ?? elements.ToList();
+            var list = src.Where(e =>
                 e.Category != null &&
                 categories.Any(c => CategoryNameMatches(e.Category, c))
             ).ToList();
-            ExecutionGlobals.TrackPipeline(list.Count);
-            return list;
+            return ExecutionGlobals.TrackFilter(elements, list);
         }
 
         /// <summary>
@@ -318,14 +314,14 @@ namespace CoreScript.Engine.Globals
         /// <para>Example: GetElements&lt;FamilyInstance&gt;().WhereAnyParam(
         ///     new[] {"Level", "Base Constraint", "Reference Level"}, "Level 1")</para>
         /// </summary>
-        public static IEnumerable<T> WhereAnyParam<T>(this IEnumerable<T> elements, string[] names, string value)
+        public static PipelineEnumerable<T> WhereAnyParam<T>(this IEnumerable<T> elements, string[] names, string value)
             where T : Element
         {
-            var list = elements.Where(e =>
+            var src = elements as List<T> ?? elements.ToList();
+            var list = src.Where(e =>
                 names.Any(n => ((string)e.GetStr(n)).Equals(value, StringComparison.OrdinalIgnoreCase))
             ).ToList();
-            ExecutionGlobals.TrackPipeline(list.Count);
-            return list;
+            return ExecutionGlobals.TrackFilter(elements, list);
         }
 
         /// <summary>
@@ -333,10 +329,11 @@ namespace CoreScript.Engine.Globals
         /// <para>Example: GetElements&lt;FamilyInstance&gt;().WhereAnyParam(
         ///     new[] {"Level", "Base Constraint"}, "starts", "02")</para>
         /// </summary>
-        public static IEnumerable<T> WhereAnyParam<T>(this IEnumerable<T> elements, string[] names, string op, string value)
+        public static PipelineEnumerable<T> WhereAnyParam<T>(this IEnumerable<T> elements, string[] names, string op, string value)
             where T : Element
         {
-            var list = elements.Where(e =>
+            var src = elements as List<T> ?? elements.ToList();
+            var list = src.Where(e =>
                 names.Any(n =>
                 {
                     string val = e.GetStr(n);
@@ -353,21 +350,23 @@ namespace CoreScript.Engine.Globals
                     };
                 })
             ).ToList();
-            ExecutionGlobals.TrackPipeline(list.Count);
-            return list;
+            return ExecutionGlobals.TrackFilter(elements, list);
         }
 
         /// <summary>
         /// Filters elements by a TYPE parameter value.
         /// Usage: GetElements("Walls").WhereTypeParam("Fire Rating", "starts", "2")
         /// </summary>
-        public static IEnumerable<T> WhereTypeParam<T>(this IEnumerable<T> elements, string paramName, string op, string value)
+        public static PipelineEnumerable<T> WhereTypeParam<T>(this IEnumerable<T> elements, string paramName, string op, string value)
             where T : Element
         {
             var doc = elements.FirstOrDefault()?.Document;
-            if (doc == null) return elements;
+            if (doc == null)
+                return elements as PipelineEnumerable<T>
+                    ?? new PipelineEnumerable<T>(elements) { AlreadyTracked = true };
 
-            var list = elements.Where(el =>
+            var src = elements as List<T> ?? elements.ToList();
+            var list = src.Where(el =>
             {
                 var typeId = el.GetTypeId();
                 if (typeId == ElementId.InvalidElementId) return false;
@@ -382,19 +381,18 @@ namespace CoreScript.Engine.Globals
                     _ => val.Equals(value, StringComparison.OrdinalIgnoreCase),
                 };
             }).ToList();
-            ExecutionGlobals.TrackPipeline(list.Count);
-            return list;
+            return ExecutionGlobals.TrackFilter(elements, list);
         }
 
         /// <summary>
         /// Filters to elements whose Type Name OR Family Name contains the substring.
         /// </summary>
-        public static IEnumerable<T> WhereMatches<T>(this IEnumerable<T> elements, string pattern)
+        public static PipelineEnumerable<T> WhereMatches<T>(this IEnumerable<T> elements, string pattern)
             where T : Element
         {
-            var list = elements.Where(e => e.Matches(pattern)).ToList();
-            ExecutionGlobals.TrackPipeline(list.Count);
-            return list;
+            var src = elements as List<T> ?? elements.ToList();
+            var list = src.Where(e => e.Matches(pattern)).ToList();
+            return ExecutionGlobals.TrackFilter(elements, list);
         }
 
         /// <summary>
@@ -403,14 +401,14 @@ namespace CoreScript.Engine.Globals
         /// layers, structural material, etc.
         /// <para>Example: GetElements("Structural Framing").WhereMaterial("Concrete").Table()</para>
         /// </summary>
-        public static IEnumerable<T> WhereMaterial<T>(this IEnumerable<T> elements, string materialName)
+        public static PipelineEnumerable<T> WhereMaterial<T>(this IEnumerable<T> elements, string materialName)
             where T : Element
         {
-            var list = elements.Where(e =>
+            var src = elements as List<T> ?? elements.ToList();
+            var list = src.Where(e =>
                 e.MaterialNames().Any(m =>
                     m.Contains(materialName, StringComparison.OrdinalIgnoreCase))).ToList();
-            ExecutionGlobals.TrackPipeline(list.Count);
-            return list;
+            return ExecutionGlobals.TrackFilter(elements, list);
         }
 
         /// <summary>
@@ -418,14 +416,14 @@ namespace CoreScript.Engine.Globals
         /// Useful for QA: find structural elements painted with the wrong material.
         /// <para>Example: GetElements("Structural Framing").WhereMaterialNot("Concrete").Table()</para>
         /// </summary>
-        public static IEnumerable<T> WhereMaterialNot<T>(this IEnumerable<T> elements, string materialName)
+        public static PipelineEnumerable<T> WhereMaterialNot<T>(this IEnumerable<T> elements, string materialName)
             where T : Element
         {
-            var list = elements.Where(e =>
+            var src = elements as List<T> ?? elements.ToList();
+            var list = src.Where(e =>
                 !e.MaterialNames().Any(m =>
                     m.Contains(materialName, StringComparison.OrdinalIgnoreCase))).ToList();
-            ExecutionGlobals.TrackPipeline(list.Count);
-            return list;
+            return ExecutionGlobals.TrackFilter(elements, list);
         }
     }
 }

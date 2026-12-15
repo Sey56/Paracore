@@ -94,32 +94,36 @@ ENGINE_EXPECTED = [
     # symbol check while reporting numbers the source no longer produces. RETARGETED, not deleted:
     # the three anchors above still name real symbols in the 4.8.4 build.
     ("_unitToken", "one rounding rule - no accessor rounds unless decimals is passed"),
-    # 2026-12-15 — units in headers, output order, trailing-; echo, GetType().Name, BuiltInParams dedupe.
+    # 2026-12-15 — units in headers, output order, GetType().Name, BuiltInParams dedupe.
     # Without these anchors the 14:23 build passes the symbol check while the source it was
     # built from already has UnitValue/TableColumnUnits and the output_sequence wire field.
     ("UnitValue", "accessors return a unit-carrying value so table headers say Area (m²)"),
     ("TableColumnUnits", "column header labelling from the unit the accessor converted to"),
     ("OutputSequence", "ordered text/structured events travel on the REPL/script response"),
-    ("_TryEvalDiscardedTrailingExpression", "a trailing statement ending in ';' is echoed with a hint"),
     ("IsTypeNameRead", "x.GetType().Name is allowed; the rest of System.Reflection stays refused"),
     ("_isDuplicateParameterRow", "BuiltInParams lists a parameter once (Category was listed twice)"),
     ("UnitValueConverter", "UnitValue/UnitText cells serialize as a bare number/string, never {Value,Unit}"),
     ("UnitTextConverter", "UnitText cells serialize as a bare string in tables"),
-    # 2026-12-15 (second round, after DeepSeek's live run) — the echo now fires for pipeline
-    # chains (TrackSource/TrackEnumerable/TrackSingle are pure), Println(list) / a returned
-    # List of rows says how to show it, a declaration-only submission names its variable, and
-    # Delete explains why pinned/panel elements were skipped.
-    ("DescribeUnprintableCollection", "Println(list) says the value is a list of rows, not a type name"),
-    ("_DeclaredNamesOfLastStatement", "a declaration-only submission names the variable it created"),
+    # 2026-12-15 (second round, after DeepSeek's live run) — Delete explains why
+    # pinned/panel elements were skipped; unsolicited REPL hints/echoes were removed.
     ("curtain-wall hosted instance(s)", "Delete explains skipped pinned/panel/curtain-hosted elements"),
     ("unpin it FIRST IF Revit allows", "single-element Delete shares the bulk skip rule"),
-    # 2026-12-15 (third round) — pipeline redesign: only filters emit counts, one ✓/✗ per
-    # transaction, empty-input filters get ⊘, and write confirmations are consolidated into
-    # one line OUTSIDE the transaction instead of one line per element.
+    # 2026-12-15 (third round) — pipeline redesign: only filters/narrowing operators emit
+    # counts, one ✓/✗ per transaction, empty-input filters get ⊘, and write confirmations are
+    # consolidated into one line OUTSIDE the transaction instead of one line per element.
     ("ActionLedger", "write confirmations consolidate into one line per submission"),
     ("FlushActions", "the host flushes one write summary after the transaction"),
     ("PipeNoInput", "a filter with zero input reports ⊘ instead of another 0"),
     ("pinned — unpin it FIRST IF Revit allows", "delete skips name the real reason, no per-element line"),
+    # 2026-12-15 (fourth round) — a declared-but-empty Family Name/Type Name is not a real
+    # Family/Type; Rooms get Id | Name | Area (m²) | Category while other categories without
+    # Family/Type keep Id | Family | Type | Category with blank cells.
+    ("HasNonEmptyValue", "table columns are chosen from real Family/Type values, not mere parameter existence"),
+    # 2026-12-15 (fifth round) — narrowing operators (Take, Skip, …) report their count on a
+    # GetElements chain; declarations and ';'-terminated statements print nothing.
+    ("FromPipeline", "Take/Skip report their count on a GetElements chain; plain lists stay silent"),
+    ("PipelineOrderedEnumerable", "OrderBy keeps the pipeline-aware chain for a following Take/Skip"),
+    ("TrackFilter", "DSL filters return a pipeline-aware stage so a following Take/Skip reports"),
 ]
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

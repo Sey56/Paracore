@@ -211,7 +211,9 @@ namespace CoreScript.Engine.Globals
         /// <summary>
         /// Renders elements as a compact table with columns adapted to element kind.
         /// Types/Symbols: Id | Family | Type | Category
-        /// Instances:     Id | Family | Type | Category
+        /// Instances with real Family/Type values: Id | Family | Type | Category
+        /// Instances without Family/Type but with Area (Rooms, Areas): Id | Name | Area | Category
+        /// Other instances without Family/Type: Id | Family | Type | Category with blank cells
         /// Use .Select() before .Table() for custom columns.
         /// Use .CombinedParams().Table() for full parameter discovery.
         /// </summary>

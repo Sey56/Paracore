@@ -218,7 +218,10 @@ GetElements("Rooms")
   display unit when no unit was passed (`GetNum("Area")` → `Area (m²)` in a metric project).
 - A column the engine cannot attribute keeps its bare name (`Id`, `Name`, `Level`).
 - Default `GetElements("Rooms").Table()` labels its `Area` column with the project unit too:
-  `Id | Name | Area (m²) | Category`.
+  `Id | Name | Area (m²) | Category`. This Area fallback applies to elements with no real
+  Family/Type values that declare `Area` (Rooms, Areas); other categories without Family/Type
+  (Views, Materials, Reference Planes, …) keep `Id | Family | Type | Category` with blank
+  Family/Type cells.
 - Cells stay bare numbers so the column remains numeric: summable, comparable, and editable in
   the table UI — a value you type back into `Area (m²)` is in m². In the serialized table a
   `UnitValue` cell is the number itself and a `UnitText` cell is the text itself — never
@@ -617,7 +620,12 @@ element.Delete()                      // delete from document; prints a confirma
 
 ## 9. Collection: Filtering
 
-All filters preserve the generic element type and track pipeline counts.
+All filters preserve the generic element type and track pipeline counts. The narrowing LINQ
+operators `Take`, `Skip`, `TakeWhile`, `SkipWhile`, `Distinct` and `OfType` also report their
+resulting count when the chain started at `GetElements(...)`, so
+`GetElements("Walls").Select(w => new { w.Id }).Take(2).Table()` reads
+`Pipeline: [198 → 2 → table]`. Transformations (`Select`, `OrderBy`, …) stay silent, and the
+same LINQ calls on a plain `List<T>` do not report.
 
 ### WhereParam — string match
 
@@ -947,27 +955,13 @@ and every table/chart in one ordered list (`output_sequence` on the response), a
 summariser replays that list — `Println("before"); x.Table(); Println("after")` comes back as
 before → table → after. It used to hoist all text in front of all tables.
 
-⚠ **A trailing statement ending in `;` has no return value in C#** — `GetElements("Walls").Count();`
-used to print nothing at all. Now a pure trailing expression that ends with `;` is evaluated and
-echoed with a note:
-
-```
-12
-↳ (the last statement ended with ';', so C# discards an expression's value — drop the ';' to have it returned, or Println(...) it)
-```
-
-Drop the `;` (`GetElements("Walls").Count()`) and the value is returned silently as before. The
-echo only runs for side-effect-free expressions (a trailing `wall.SetParam(...);` is NOT re-run).
-It fires only when the expression is the WHOLE submission — `var w = GetElements("Walls"); w.Count();`
-is not echoed (re-running `var w = …` would redeclare it), and neither is a trailing statement
-after other code. A submission that only DECLARES something (`var w = GetElements("Walls");`) is
-not echoed either, but it is not left silent: the engine names the variable and says a declaration
-has no value (`↳ nothing was returned: the last statement only DECLARES w …`).
-
-⚠ **A list of rows printed as a type name (2026-12-15).** `Println(w.GeometrySummary())` — or a
-bare `w.GeometrySummary()` — is a `List<object>` of rows whose default `ToString` is
-`System.Collections.Generic.List`1[System.Object]`. The engine now replaces that with
-`↳ that is a list of N row(s), not a table — use .Table() to display it (or .Select(...) to pick columns).`
+⚠ **A statement prints nothing — only the last expression's value is returned, and only when
+it has no trailing `;`.** `GetElements("Walls").Count()` returns `198`;
+`GetElements("Walls").Count();` and `var w = GetElements("Walls");` produce no output at all
+(C# discards a statement's value; a declaration has no value). To show a value from a statement,
+use `Println(...)`: `Println(GetElements("Walls").Count());`. `Println(someList)` prints the
+list's type name (`System.Collections.Generic.List`1[...]`); use `.Table()` to display a list of
+rows, or `.Select(...)` to pick columns first.
 
 ⚠ **`.Delete()` that deleted nothing says why (2026-12-15).** Pinned elements, curtain-wall panels
 and curtain-wall-hosted instances are skipped, not deleted — by BOTH the single-element
@@ -1218,8 +1212,8 @@ Called on an element or a collection: `GetElements("Walls").WhereParam(...)`. Th
 | Method | Signature |
 | --- | --- |
 | `SumParam` | `UnitValue SumParam<T>(this IEnumerable<T> elements, string name, string unit = null, int decimals = -1)` |
-| `OrderByParam` | `IEnumerable<T> OrderByParam<T>(this IEnumerable<T> elements, string name)` |
-| `OrderByParamDesc` | `IEnumerable<T> OrderByParamDesc<T>(this IEnumerable<T> elements, string name)` |
+| `OrderByParam` | `PipelineEnumerable<T> OrderByParam<T>(this IEnumerable<T> elements, string name)` |
+| `OrderByParamDesc` | `PipelineEnumerable<T> OrderByParamDesc<T>(this IEnumerable<T> elements, string name)` |
 | `GroupByParam` | `IEnumerable<object> GroupByParam<T>(this IEnumerable<T> elements, string groupBy)` |
 | `GroupByParam` | `IEnumerable<object> GroupByParam<T>(this IEnumerable<T> elements, string groupBy, string sum, string unit = "")` |
 
@@ -1270,7 +1264,7 @@ Called on an element or a collection: `GetElements("Walls").WhereParam(...)`. Th
 | `IsHandFlipped` | `bool IsHandFlipped(this FamilyInstance fi)` |
 | `IsFacingFlipped` | `bool IsFacingFlipped(this FamilyInstance fi)` |
 | `IsStandardDoor` | `bool IsStandardDoor(this FamilyInstance fi)` |
-| `StandardDoor` | `IEnumerable<FamilyInstance> StandardDoor(this IEnumerable<FamilyInstance> elements)` |
+| `StandardDoor` | `PipelineEnumerable<FamilyInstance> StandardDoor(this IEnumerable<FamilyInstance> elements)` |
 
 #### `Globals/ElementExtensions.cs`
 
@@ -1286,17 +1280,17 @@ Called on an element or a collection: `GetElements("Walls").WhereParam(...)`. Th
 | `ToElement` | `Element ToElement(this long id, Document doc)` |
 | `ToElement` | `Element ToElement(this int id, Document doc)` |
 | `ToElement` | `Element ToElement(this ElementId id, Document doc)` |
-| `WhereParam` | `IEnumerable<T> WhereParam<T>(this IEnumerable<T> elements, string name, string value)` |
-| `WhereParam` | `IEnumerable<T> WhereParam<T>(this IEnumerable<T> elements, string name, double value, string unit = "")` |
-| `WhereParam` | `IEnumerable<T> WhereParam<T>(this IEnumerable<T> elements, string name, string op, double value, string unit = "")` |
-| `WhereParam` | `IEnumerable<T> WhereParam<T>(this IEnumerable<T> elements, string name, string op, string value)` |
-| `WhereCategory` | `IEnumerable<T> WhereCategory<T>(this IEnumerable<T> elements, params string[] categories)` |
-| `WhereAnyParam` | `IEnumerable<T> WhereAnyParam<T>(this IEnumerable<T> elements, string[] names, string value)` |
-| `WhereAnyParam` | `IEnumerable<T> WhereAnyParam<T>(this IEnumerable<T> elements, string[] names, string op, string value)` |
-| `WhereTypeParam` | `IEnumerable<T> WhereTypeParam<T>(this IEnumerable<T> elements, string paramName, string op, string value)` |
-| `WhereMatches` | `IEnumerable<T> WhereMatches<T>(this IEnumerable<T> elements, string pattern)` |
-| `WhereMaterial` | `IEnumerable<T> WhereMaterial<T>(this IEnumerable<T> elements, string materialName)` |
-| `WhereMaterialNot` | `IEnumerable<T> WhereMaterialNot<T>(this IEnumerable<T> elements, string materialName)` |
+| `WhereParam` | `PipelineEnumerable<T> WhereParam<T>(this IEnumerable<T> elements, string name, string value)` |
+| `WhereParam` | `PipelineEnumerable<T> WhereParam<T>(this IEnumerable<T> elements, string name, double value, string unit = "")` |
+| `WhereParam` | `PipelineEnumerable<T> WhereParam<T>(this IEnumerable<T> elements, string name, string op, double value, string unit = "")` |
+| `WhereParam` | `PipelineEnumerable<T> WhereParam<T>(this IEnumerable<T> elements, string name, string op, string value)` |
+| `WhereCategory` | `PipelineEnumerable<T> WhereCategory<T>(this IEnumerable<T> elements, params string[] categories)` |
+| `WhereAnyParam` | `PipelineEnumerable<T> WhereAnyParam<T>(this IEnumerable<T> elements, string[] names, string value)` |
+| `WhereAnyParam` | `PipelineEnumerable<T> WhereAnyParam<T>(this IEnumerable<T> elements, string[] names, string op, string value)` |
+| `WhereTypeParam` | `PipelineEnumerable<T> WhereTypeParam<T>(this IEnumerable<T> elements, string paramName, string op, string value)` |
+| `WhereMatches` | `PipelineEnumerable<T> WhereMatches<T>(this IEnumerable<T> elements, string pattern)` |
+| `WhereMaterial` | `PipelineEnumerable<T> WhereMaterial<T>(this IEnumerable<T> elements, string materialName)` |
+| `WhereMaterialNot` | `PipelineEnumerable<T> WhereMaterialNot<T>(this IEnumerable<T> elements, string materialName)` |
 
 #### `Globals/ElementFaceExtensions.cs`
 

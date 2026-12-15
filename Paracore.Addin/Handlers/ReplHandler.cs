@@ -381,7 +381,7 @@ namespace Paracore.Addin.Handlers
         /// there is, which is exactly the state this method was written to end, so it is logged.
         /// </para>
         /// </summary>
-        private async Task<(bool isSuccess, string output, string error, List<string> structuredOutput, string outputSequence, string? discardedValue)>
+        private async Task<(bool isSuccess, string output, string error, List<string> structuredOutput, string outputSequence)>
             ExecuteReadOnlyWithRollbackAsync(string code, string sessionId, ServerContext context, string licenseTier)
         {
             var doc = _uiApp?.ActiveUIDocument?.Document;
@@ -424,8 +424,7 @@ namespace Paracore.Addin.Handlers
                             + "\n   The model may have been MODIFIED. Re-read it before trusting any "
                             + "count from this call.",
                             result.structuredOutput,
-                            result.outputSequence,
-                            result.discardedValue);
+                            result.outputSequence);
                 }
                 return result;
             }
@@ -526,7 +525,7 @@ namespace Paracore.Addin.Handlers
                 });
 
                 // Unwrap the nested task result
-                var (isSuccess, output, error, structuredOutput, outputSequence, _) = await result;
+                var (isSuccess, output, error, structuredOutput, outputSequence) = await result;
 
                 var response = new ExecuteReplResponse
                 {

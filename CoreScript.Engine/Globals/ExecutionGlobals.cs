@@ -123,20 +123,6 @@ namespace CoreScript.Engine.Globals
             catch { /* the sequence is best-effort ordering; it must never break a run */ }
         }
 
-        /// <summary>Text events recorded so far, in order — used to echo a discarded value.</summary>
-        internal static List<string> TextEvents()
-        {
-            var list = new List<string>();
-            var seq = Current.Value?.OutputSequence;
-            if (seq == null) return list;
-            foreach (var ev in seq)
-            {
-                if (ev is object[] pair && pair.Length == 2 && (pair[0] as string) == "text")
-                    list.Add(pair[1]?.ToString() ?? "");
-            }
-            return list;
-        }
-
         /// <summary>
         /// Serializes the ordered output events to a JSON string for the wire
         /// (<c>output_sequence</c>), or "" when the script produced no events.
@@ -199,6 +185,7 @@ namespace CoreScript.Engine.Globals
         public static PipelineEnumerable<T> TrackSource<T>(PipelineEnumerable<T> pe)
         {
             if (pe == null) return pe;
+            pe.FromPipeline = true;
             if (!pe.AlreadyTracked)
             {
                 // A SOURCE reports its own count even when it is 0 — ⊘ is only for a FILTER
@@ -214,21 +201,44 @@ namespace CoreScript.Engine.Globals
         /// OrderBy, Skip, GroupBy, …). Materializes the enumerable so evaluation happens at a
         /// fixed point and returns the snapshot for further chaining.
         /// <para>
-        /// ⚠ DELIBERATELY SILENT IN THE PIPELINE (2026-12-15, user-directed redesign). These
-        /// methods are TRANSFORMATIONS, not filters: <c>Select</c> returns exactly as many rows
-        /// as it received; <c>Where</c>'s real count comes from <see cref="PipelineEnumerable{T}.Where"/>
-        /// (the DSL filter), not from this wrapper. Reporting here produced duplicate counts
-        /// (<c>34 → 34 → 17 → 17</c>) and a burst of <c>1</c>s for every <c>Skip(1)</c> inside a
-        /// loop. Only filters and the source emit numbers now.
+        /// ⚠ SILENT IN THE PIPELINE (2026-12-15, user-directed redesign). Transformations are
+        /// silent here: <c>Select</c>/<c>OrderBy</c> return the same number of rows they
+        /// received, so a count would echo the previous stage. Narrowing operators
+        /// (<c>Take</c>, <c>Skip</c>, <c>Distinct</c>, …) report their own count from
+        /// <see cref="PipelineEnumerable{T}"/>, where the chain's provenance is known.
         /// </para>
-        /// Idempotent: if the source is an AlreadyTracked PipelineEnumerable, returns it as-is.
+        /// Returns a <see cref="PipelineEnumerable{T}"/> so the static type stays pipeline-aware
+        /// and the next chained operator resolves to the tracking instance method.
         /// </summary>
-        public static IEnumerable<T> TrackEnumerable<T>(IEnumerable<T> source)
+        public static PipelineEnumerable<T> TrackEnumerable<T>(IEnumerable<T> source)
         {
-            if (source is PipelineEnumerable<T> pe && pe.AlreadyTracked)
+            if (source is PipelineEnumerable<T> pe)
                 return pe;
 
-            return source.ToList();
+            return new PipelineEnumerable<T>(source.ToList()) { AlreadyTracked = true };
+        }
+
+        /// <summary>
+        /// Ordered pipeline stage (OrderBy on a GetElements chain) — keep the pipeline-aware
+        /// type so ThenBy/Take after it still track.  Silent: ordering is not a filter.
+        /// </summary>
+        public static PipelineOrderedEnumerable<T> TrackEnumerable<T>(PipelineOrderedEnumerable<T> source)
+        {
+            return source;
+        }
+
+        /// <summary>
+        /// Records a DSL filter's result count and returns it as a pipeline stage that keeps
+        /// the chain's provenance (so a following Take/Skip/Where still reports).
+        /// </summary>
+        public static PipelineEnumerable<T> TrackFilter<T>(IEnumerable<T> source, List<T> result)
+        {
+            TrackPipeline(result.Count);
+            return new PipelineEnumerable<T>(result)
+            {
+                FromPipeline = source is PipelineEnumerable<T> pe && pe.FromPipeline,
+                AlreadyTracked = true
+            };
         }
 
         /// <summary>
@@ -468,53 +478,8 @@ namespace CoreScript.Engine.Globals
         public void Println(object message)
         {
             var text = message?.ToString() ?? "";
-            // ⚠ A LIST PRINTS AS ITS TYPE NAME (2026-12-15, live finding):
-            //   Println(el.GeometrySummary()) printed "System.Collections.Generic.List`1[System.Object]"
-            //   — the default Object.ToString of a List. A list of anonymous rows has no useful
-            //   ToString either. Say what it is and how to see it, instead of a type name.
-            var hint = DescribeUnprintableCollection(message);
-            // ⚠ REPLACE, not append: the default ToString here is the useless
-            //   "System.Collections.Generic.List`1[System.Object]" the hint exists to remove.
-            //   Leaving it as the first line makes the documented fix ("replaces that with …")
-            //   a lie and still shows the type name the agent was warned about.
-            if (hint != null) text = hint;
             RecordOutput("text", text);
             _context.Println(text);
-        }
-
-        /// <summary>
-        /// Returns a one-line hint when <paramref name="message"/> is a list/array of plain
-        /// objects (Object, an anonymous type, or anything whose ToString is its type name),
-        /// which would otherwise print as "System.Collections.Generic.List`1[System.Object]".
-        /// Null for everything else.
-        /// </summary>
-        internal static string? DescribeUnprintableCollection(object? message)
-        {
-            if (message is string || message is not System.Collections.IEnumerable) return null;
-            var t = message.GetType();
-            if (!t.IsGenericType) return null;
-            var def = t.GetGenericTypeDefinition();
-            if (def != typeof(List<>) && def != typeof(IEnumerable<>) && def != typeof(IReadOnlyList<>) && def != typeof(IList<>)) return null;
-            var elem = t.GetGenericArguments()[0];
-            // Only when the element's ToString is the default type name — a List<string> or
-            // List<int> prints its values fine.
-            // A list of anonymous rows (e.g. GeometrySummary()) has no useful ToString.
-            // A list of plain objects (Element, or an object whose ToString is the default type
-            // name) would print its type name too. List<string>/List<int> print fine.
-            bool anonymous = elem.IsDefined(typeof(System.Runtime.CompilerServices.CompilerGeneratedAttribute), false)
-                             && elem.Name.Contains("AnonymousType");
-            bool plainObject = elem == typeof(object);
-            bool defaultToString = false;
-            if (!anonymous && !plainObject)
-            {
-                var toString = elem.GetMethod("ToString", Type.EmptyTypes);
-                defaultToString = toString == null || toString.DeclaringType == typeof(object);
-            }
-            if (!anonymous && !plainObject && !defaultToString) return null;
-            int count = -1;
-            try { if (message is System.Collections.ICollection col) count = col.Count; } catch { }
-            string what = count >= 0 ? $"{count} row(s)" : "rows";
-            return $"↳ that is a list of {what}, not a table — use .Table() to display it (or .Select(...) to pick columns).";
         }
 
         public void Print(string message)

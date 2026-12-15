@@ -92,18 +92,12 @@ namespace CoreScript.Engine.Globals
 
             // Raw elements → compact view with columns adapted to element kind.
             // Already-processed data (GroupByParam, Select, etc.) → render as-is.
-            // ⚠⚠ THE ELEMENT BRANCH MUST NOT BE SKIPPED (2026-12-15, live failure). This used
-            //   to test `data is IEnumerable<Element>`, which a PipelineEnumerable<Room> is NOT:
-            //   a user-defined implicit conversion (T → Element) does not apply to interface
-            //   targets, so the test was false, and `GetElements("Rooms").Table()` fell through
-            //   to the generic path — where Output.MaterializeForSerialization saw a homogeneous
-            //   element collection and dumped every parameter. The adapted columns
-            //   (Id | Name | Area (m²) | Category) were built by AdaptElementsForTable and never
-            //   reached. Any sequence whose items are an Element subtype is an element collection,
-            //   whatever its static type is. The branch is chosen from the type argument, not by
-            //   enumerating (no side effects, no per-item cost): a Row or a string projection
-            //   stays on the generic path. A PipelineEnumerable<Room> is checked by its element
-            //   type (Room), because its only generic argument is the element type itself.
+            // The element branch is chosen from the sequence's generic element type, not by
+            // enumerating (no side effects, no per-item cost): any sequence whose items are an
+            // Element subtype — PipelineEnumerable<Element>, PipelineEnumerable<Room>, List<Element>
+            // — takes the adapted path, while a Row or string projection stays on the generic
+            // path. A Room's blank Family/Type columns came from AdaptElementsForTable treating
+            // declared-but-empty "Family Name"/"Type Name" as real Family/Type (fixed there).
             IEnumerable<Element>? elementSequence = null;
             var dataType = data?.GetType();
             if (dataType != null && data is not Element && data is not string
