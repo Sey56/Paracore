@@ -234,7 +234,7 @@ export const AppLayout: React.FC = () => {
 
       {/* Welcome Gate Overlay (accessible from main UI when authenticated) */}
       {isAuthenticated && isWelcomeGateOpen && (
-        <div className="fixed inset-0 z-[9998] bg-white/95 dark:bg-black/70 transition-all duration-300">
+        <div className="fixed inset-0 z-[9998] flex bg-slate-50 dark:bg-slate-950 transition-all duration-300">
           <WelcomeGate login={login} loginLocal={loginLocal} isAuthenticated onDismiss={closeWelcomeGate} />
         </div>
       )}

@@ -98,13 +98,38 @@ namespace CoreScript.Engine.Globals
                 path = Files.Resolve(path);
             }
 
-            var view = string.IsNullOrWhiteSpace(viewName)
-                ? Doc.ActiveView
-                : new FilteredElementCollector(Doc)
+            View? view = null;
+            if (string.IsNullOrWhiteSpace(viewName))
+            {
+                view = Doc.ActiveView;
+            }
+            else
+            {
+                var wanted = viewName.Trim();
+                var allViews = new FilteredElementCollector(Doc)
                     .OfClass(typeof(View))
                     .Cast<View>()
-                    .FirstOrDefault(v => !v.IsTemplate &&
-                                         v.Name.Equals(viewName, StringComparison.OrdinalIgnoreCase));
+                    .Where(v => !v.IsTemplate)
+                    .ToList();
+                // ⚠ A VIEW NAME IS NOT UNIQUE. "02 - Ground Floor Plan" can be both a Floor Plan
+                //   and a Ceiling Plan; FirstOrDefault silently exported whichever came first.
+                //   Match the full "Name (ViewType)" form first (the form the hint below lists),
+                //   then the bare name — and REFUSE an ambiguous bare name instead of guessing.
+                var matches = allViews
+                    .Where(v => (v.Name + " (" + v.ViewType + ")").Equals(wanted, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                if (matches.Count == 0)
+                {
+                    matches = allViews.Where(v => v.Name.Equals(wanted, StringComparison.OrdinalIgnoreCase)).ToList();
+                }
+                if (matches.Count > 1)
+                {
+                    var candidates = string.Join(", ", matches.Select(v => "'" + v.Name + " (" + v.ViewType + ")'"));
+                    throw new InvalidOperationException(
+                        $"ExportImage: {matches.Count} views are named '{wanted}'. Pass the name with its type to choose one: {candidates}.");
+                }
+                view = matches.FirstOrDefault();
+            }
 
             if (view == null)
             {
@@ -168,7 +193,7 @@ namespace CoreScript.Engine.Globals
                 var hint = shown.Count > 0
                     ? $" Exportable views include: {string.Join(", ", shown)}."
                         + (hidden > 0 ? $" … and {hidden} more not shown." : "")
-                        + " Pass the name only — the part before the parenthesis."
+                        + " Pass a name from the list, or 'Name (ViewType)' when one name appears more than once."
                     : " This document has no exportable views.";
 
                 throw new InvalidOperationException(
@@ -225,6 +250,7 @@ namespace CoreScript.Engine.Globals
             // failed export cannot strand the view with its annotation hidden.
             TransactionGroup? annotationGroup = null;
             var annotationSuppressed = false;
+            var lockedCategories = 0;
             try
             {
                 if (hideAnnotation && SupportsCategoryVisibility(view))
@@ -235,13 +261,25 @@ namespace CoreScript.Engine.Globals
                     using (var hide = new Transaction(Doc, "Hide annotation for export"))
                     {
                         hide.Start();
-                        HideAnnotationCategories(Doc, view);
+                        HideAnnotationCategories(Doc, view, out lockedCategories);
                         // Commit regenerates the view, so no explicit Doc.Regenerate() is
                         // needed here — and Regenerate() outside a transaction is the trap
                         // that produced "Modification of the document is forbidden".
                         hide.Commit();
                     }
                     annotationSuppressed = true;
+                    if (lockedCategories > 0)
+                    {
+                        // ⚠ SILENTLY-IGNORED HIDING IS A LIE. A view template that controls
+                        //   category visibility overrides SetCategoryHidden, so the picture still
+                        //   carries grids, dimensions and markers while the caller believes they
+                        //   were suppressed. Say so instead of returning a clean-looking success.
+                        try
+                        {
+                            ScriptApi.Println($"WARNING: {lockedCategories} annotation categories stay visible on view '{view.Name}' — its view template locks visibility, so the picture may still show dimensions, tags or markers.");
+                        }
+                        catch { /* no script context — the picture is still valid */ }
+                    }
                 }
 
                 Doc.ExportImage(options);
@@ -320,12 +358,19 @@ namespace CoreScript.Engine.Globals
         /// <c>BuiltInCategory</c> enum (CS1503). <c>Settings.Categories</c> yields the
         /// document's own ids, so nothing here encodes Revit's numbering by hand.
         ///
-        /// ⚠ A category that does not support per-view visibility throws on the call, so each
-        /// one is guarded; the count is returned so a caller can log it.
+        /// ⚠ MEASURED LIVE: a view template does NOT silently ignore SetCategoryHidden —
+        ///   it throws "Category cannot be hidden" for EVERY annotation category, while a
+        ///   view without a template hides 39/40 of them. Counting only a read-back mismatch
+        ///   therefore missed the whole failure and exported a picture with dimensions in it,
+        ///   described as clean. A template-controlled view counts every refusal.
+        ///   A category with no per-view control (e.g. Rebar Set Toggle) throws even on an
+        ///   untemplated view; that is NOT a template lock and must not raise a false warning.
         /// </summary>
-        private static int HideAnnotationCategories(Document doc, View view)
+        private static int HideAnnotationCategories(Document doc, View view, out int locked)
         {
             var hidden = 0;
+            locked = 0;
+            var templateControlled = view.ViewTemplateId != null && view.ViewTemplateId.Value != -1;
             foreach (Category category in doc.Settings.Categories)
             {
                 try
@@ -333,10 +378,11 @@ namespace CoreScript.Engine.Globals
                     if (category.CategoryType != CategoryType.Annotation) continue;
                     view.SetCategoryHidden(category.Id, true);
                     hidden++;
+                    try { if (!view.GetCategoryHidden(category.Id)) locked++; } catch { }
                 }
                 catch
                 {
-                    // A category with no per-view visibility control — skip it.
+                    if (templateControlled) locked++;
                 }
             }
             return hidden;

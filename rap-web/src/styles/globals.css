@@ -260,6 +260,55 @@ body,
   --text-heading--line-height: 2rem;
 }
 
+/* ── WELCOME GATE ──
+ * Ambient grid behind the sign-in panel and a light sweep on primary buttons. */
+.pc-welcome-grid {
+  background-image:
+    linear-gradient(to right, rgba(100, 116, 139, 0.1) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(100, 116, 139, 0.1) 1px, transparent 1px);
+  background-size: 28px 28px;
+  -webkit-mask-image: radial-gradient(ellipse 75% 75% at 50% 45%, #000 15%, transparent 100%);
+  mask-image: radial-gradient(ellipse 75% 75% at 50% 45%, #000 15%, transparent 100%);
+}
+
+.pc-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 30%, rgba(255, 255, 255, 0.3) 48%, transparent 66%);
+  transform: translateX(-120%);
+  transition: transform 0.7s ease;
+  pointer-events: none;
+}
+
+.pc-sheen:hover::after {
+  transform: translateX(120%);
+}
+
+/* Short windows (e.g. the default 800x600 desktop shell): compress the gate so
+   its bottom edge stays on screen instead of being clipped by flex centring. */
+@media (max-height: 760px) {
+  .pc-welcome { padding: 0.75rem 1.25rem !important; }
+  .pc-welcome-shell { padding: 1rem 1.5rem !important; }
+  .pc-welcome-brand { padding-bottom: 0.5rem !important; margin-bottom: 0.5rem !important; }
+  .pc-welcome-brand-sub { display: none !important; }
+
+  .pc-welcome-hero > :not([hidden]) ~ :not([hidden]) { margin-top: 0.375rem !important; }
+  .pc-welcome-title { font-size: 1.625rem !important; }
+  .pc-welcome-left > :not([hidden]) ~ :not([hidden]) { margin-top: 0.75rem !important; }
+  .pc-welcome-guides > :not([hidden]) ~ :not([hidden]) { margin-top: 0.5rem !important; }
+  .pc-welcome-card { gap: 0.75rem !important; padding: 0.375rem 0.75rem !important; }
+  .pc-welcome-card-icon { width: 2.25rem !important; height: 2.25rem !important; }
+  .pc-welcome-card-desc { font-size: 0.6875rem !important; line-height: 1.35 !important; }
+  .pc-welcome-foot { display: none !important; }
+
+  .pc-welcome-right { padding-top: 0 !important; }
+  .pc-welcome-panel { padding: 1rem 1.25rem !important; }
+  .pc-welcome-panel > :not([hidden]) ~ :not([hidden]) { margin-top: 0.75rem !important; }
+  .pc-welcome-preview,
+  .pc-welcome-notes { display: none !important; }
+}
+
 /* ═══════════════════════════════════════════════════════════════════
    TOKEN BRIDGE: Paracore themes → shadcn/ui variables
    Paracore's themes.css defines --bg-ground, --text-main, --accent, etc.
