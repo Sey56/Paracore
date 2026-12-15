@@ -244,6 +244,9 @@ lines from inside one transaction.
   injected into an empty output. The last-expression rule (drop the `;` to return a value; use
   `Println(...)` to print from a statement; use `.Table()` for a list of rows) is documented in
   `EXTENSION_METHODS.md` and the served skills instead.
+- `Println(aList)` now prints the same numbered rows as leaving that list bare, one item per line,
+  instead of the CLR type name (`List`1[<>f__AnonymousType…]`). Both paths share one renderer, so
+  they cannot drift. This change is pending live verification in the desktop REPL playground.
 
 Live on Revit 2025 `ForTesting.rvt`:
 `GetElements("Rooms").WhereParam("Area","<",6,"m2").WhereParam("Level","02 - Ground Floor Plan").Select(…).Table()`

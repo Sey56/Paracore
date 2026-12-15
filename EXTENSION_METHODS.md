@@ -960,8 +960,10 @@ it has no trailing `;`.** `GetElements("Walls").Count()` returns `198`;
 `GetElements("Walls").Count();` and `var w = GetElements("Walls");` produce no output at all
 (C# discards a statement's value; a declaration has no value). To show a value from a statement,
 use `Println(...)`: `Println(GetElements("Walls").Count());`. `Println(someList)` prints the
-list's type name (`System.Collections.Generic.List`1[...]`); use `.Table()` to display a list of
-rows, or `.Select(...)` to pick columns first.
+list as numbered rows — EXACTLY the same as leaving the expression bare, one item per line:
+`Println(GetElements("Walls").Take(3).Select(w => new { w.Id, w.Name }).ToList())` gives
+`01 - Id = …, Name = …` / `02 - …` / `03 - …`. It no longer dumps the CLR type name
+(`List`1[...]`). Use `.Table()` when you want an interactive grid instead.
 
 ⚠ **`.Delete()` that deleted nothing says why (2026-12-15).** Pinned elements, curtain-wall panels
 and curtain-wall-hosted instances are skipped, not deleted — by BOTH the single-element

@@ -479,57 +479,13 @@ namespace CoreScript.Engine.Core
                     {
                         output = string.Empty;
                     }
-                    // If it's a raw collection, print a truncated list instead of massive JSON blocks.
-                    else if (isEnumerable)
-                    {
-                        try
-                        {
-                            var list = new List<string>();
-                            int count = 1;
-                            int maxItems = 50;
-
-                            foreach (var item in (System.Collections.IEnumerable)retVal)
-                            {
-                                if (count > maxItems)
-                                {
-                                    list.Add($"... (output truncated. Use .Table() for full inspection)");
-                                    break;
-                                }
-
-                                if (item is Autodesk.Revit.DB.Element el)
-                                {
-                                    list.Add($"{count:D2} - {el.Name} ({el.Id.Value})");
-                                }
-                                else if (item != null)
-                                {
-                                    string str = item.ToString().Trim();
-
-                                    // Remove ugly curly braces from anonymous types
-                                    if (str.StartsWith("{") && str.EndsWith("}"))
-                                    {
-                                        str = str.Substring(1, str.Length - 2).Trim();
-                                    }
-
-                                    list.Add($"{count:D2} - {str}");
-                                }
-                                else
-                                {
-                                    list.Add($"{count:D2} - null");
-                                }
-                                count++;
-                            }
-
-                            output = string.Join("\n", list);
-                        }
-                        catch
-                        {
-                            output = retVal.ToString();
-                        }
-                    }
-                    // For primitives, strings, and standard objects, use default ToString
                     else
                     {
-                        output = retVal.ToString();
+                        // ONE renderer for every value: non-string collections become numbered
+                        // rows, everything else keeps ToString. This is the SAME helper Println
+                        // uses, so a bare expression and Println(<that expression>) now print
+                        // identically instead of the latter showing a CLR type name.
+                        output = ExecutionGlobals.FormatForDisplay(retVal);
                     }
                 }
 

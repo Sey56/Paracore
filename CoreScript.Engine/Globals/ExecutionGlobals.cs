@@ -469,6 +469,79 @@ namespace CoreScript.Engine.Globals
         public UIDocument? UIDoc => _context.UIDoc;
         public Document? Doc => _context.Doc;
 
+        #region Output formatting
+
+        /// <summary>
+        /// The single renderer for "show me this value as text". Used by both the REPL's
+        /// bare-expression output and <see cref="Println(object)"/>/<see cref="Print(object)"/>
+        /// so the two paths can never drift.
+        /// <para>
+        /// A non-string <see cref="System.Collections.IEnumerable"/> becomes numbered rows —
+        /// exactly the readable form a bare expression already gives, e.g.
+        /// <c>GetElements("Walls").Take(3).Select(w =&gt; new { w.Id, w.Name }).ToList()</c>
+        /// becomes "01 - Id = …, Name = …". Everything else keeps its ordinary
+        /// <see cref="object.ToString"/>. Without this, a list printed via Println showed the
+        /// CLR type name (List`1[&lt;&gt;f__AnonymousType…]) instead of its contents.
+        /// </para>
+        /// <para>
+        /// ⚠ No "use .Table()" HELP text is emitted where output should otherwise be empty —
+        /// output carries the value only, never unsolicited guidance. The truncation marker
+        /// inside an actual list is part of the list's display, not such a hint.
+        /// </para>
+        /// </summary>
+        internal static string FormatForDisplay(object? value)
+        {
+            if (value != null && !(value is string) && value is System.Collections.IEnumerable enumerable)
+            {
+                try
+                {
+                    var rows = new List<string>();
+                    int count = 1;
+                    const int maxItems = 50;
+
+                    foreach (var item in enumerable)
+                    {
+                        if (count > maxItems)
+                        {
+                            rows.Add("... (output truncated. Use .Table() for full inspection)");
+                            break;
+                        }
+
+                        if (item is Autodesk.Revit.DB.Element el)
+                        {
+                            rows.Add($"{count:D2} - {el.Name} ({el.Id.Value})");
+                        }
+                        else if (item != null)
+                        {
+                            string str = item.ToString().Trim();
+
+                            // Anonymous types stringify as "{ A = 1, B = 2 }" — drop the braces.
+                            if (str.StartsWith("{") && str.EndsWith("}"))
+                                str = str.Substring(1, str.Length - 2).Trim();
+
+                            rows.Add($"{count:D2} - {str}");
+                        }
+                        else
+                        {
+                            rows.Add($"{count:D2} - null");
+                        }
+                        count++;
+                    }
+
+                    return string.Join("\n", rows);
+                }
+                catch
+                {
+                    // A hostile / one-shot enumerable must never break printing — fall through
+                    // to ToString below rather than throwing out of Println.
+                }
+            }
+
+            return value?.ToString() ?? "";
+        }
+
+        #endregion
+
         public void Println(string message)
         {
             RecordOutput("text", message ?? "");
@@ -477,7 +550,7 @@ namespace CoreScript.Engine.Globals
 
         public void Println(object message)
         {
-            var text = message?.ToString() ?? "";
+            var text = FormatForDisplay(message);
             RecordOutput("text", text);
             _context.Println(text);
         }
@@ -490,7 +563,7 @@ namespace CoreScript.Engine.Globals
 
         public void Print(object message)
         {
-            var text = message?.ToString() ?? "";
+            var text = FormatForDisplay(message);
             RecordOutput("text", text);
             _context.Print(text);
         }
