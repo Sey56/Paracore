@@ -296,10 +296,12 @@ Live on Revit 2025 `ForTesting.rvt`:
   configurator and validation. A gated parameter no longer blocks Run with a false Required error.
 - **Literal gallery search restored** (`36bcb872`). A fuzzy subsequence fallback let terms such as
   `Active` match unrelated scripts; every unqualified word must again be a literal substring.
-- **Builder explains why it needs Revit** (`4a0a4f67`). With Revit disconnected, ADD FIRST FILTER
-  did nothing. The Builder now shows a "Builder unavailable" banner, disables the dependent
-  controls, and replaces the misleading green "System Ready" status. No offline behaviour was
-  invented.
+- **Builder works without Revit** (`4a0a4f67`, `ca940d1b`). The Builder is design-time — it
+  composes a query and generates C# locally — so it no longer requires a live Revit connection.
+  Category and parameter lookups fall back to the last-seen Revit response (cached to disk) or a
+  static catalog of common categories and their stable built-in parameters; the generator accepts
+  built-in parameters by enum name when no numeric id is present. The earlier banner that explained
+  why the Builder needed Revit, and the misleading green "System Ready" status, are gone.
 - **Analytics property corrected** (`6e579a59`, `d8c92b5c`, `da1f904b`). Desktop launches are
   reported to the help-site property, only the main desktop window counts as an app open, and the
   dedicated Paracore App property is restored.
