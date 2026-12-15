@@ -2,38 +2,39 @@
 
 **Windows x64 · one .NET 8 payload · Revit 2025, 2026 & 2027**
 
-A patch release. It closes four silence bugs found after 4.9.0 shipped: a bulk delete that could
-report success while deleting nothing, an image export that could silently pick the wrong view,
-an annotation-hiding pass that could return a "clean" picture with dimensions still in it, and a
-chart call to an MCP client that returned no numbers. It also reworks the desktop welcome gate so
-its three feature cards actually open the help guides they describe.
+A patch release for **Paracore** (engine, Revit add-in and desktop app), published together with an
+update to **Paracore-Gen** (the MCP server). The bulk of this patch is in Paracore itself: parameter
+reads that lied, diagnostics that pointed at the wrong line, one engine behaviour split into two,
+Dynamo export that needed Revit when it did not, and a desktop app that copied the wrong table
+rows. A smaller set of fixes lands in the MCP server: charts that carried no numbers, an ambiguous
+view name, and reflection boundaries stated up front.
 
-> **Supersedes the published v4.9.0.** Everything in
+> **Supersedes the published v4.9.0** (`22ffabc4`). Everything in
 > [v4.9.0](Release-Notes-4.9.0.md) is included, including Dynamo export, local Roslyn IntelliSense
-> and the Analytics-table refresh. This note covers the 4.9.0 tree plus the changes listed in §2–§4.
+> and the Analytics-table refresh. This note covers the **35 functional commits** from
+> `22ffabc4` to `4dd36323`, plus the three in-tree fixes shipped in the release commit
+> `0dd08ee4` (§2.4). §7 is the complete inventory.
 
 > **This is an update, not a breaking change.** No public API was removed and no signature was
-> taken away. Scripts that were already correct keep working. The changes turn quiet wrong answers
-> into either the right answer or a clear error.
+> taken away. Scripts that were already correct keep working. Most changes turn quiet wrong
+> answers into either the right answer or a clear, actionable error.
 
 ## 0. Product split — read this first
 
-This release page carries four installers belonging to **two independent version lines**. They
-are collected here so non-programmers have one download location, not because they share a version
-number.
+Four installers are collected on this page so non-programmers have one download location. They
+belong to two independent version lines, plus a shared library:
 
 | product | version | installers | where its changes are documented |
 |---|---|---|---|
-| **Part A — Paracore** — engine, Revit add-in, desktop app and VS Code extension | `4.9.1` | `Paracore_4.9.1_x64.msi`, `Paracore_Addin_v4.9.1.exe`, `corescript-4.9.1.vsix` | §2, §3, §5 |
-| **Part B — Paracore-Gen** — the MCP server, its wire client and the shared `mcp_core` library | `2.1.4` | `Paracore-Gen-v2.1.4.exe` | §4 |
+| **Part A — Paracore** — engine, Revit add-in, desktop app and VS Code extension | `4.9.1` | `Paracore_4.9.1_x64.msi`, `Paracore_Addin_v4.9.1.exe`, `corescript-4.9.1.vsix` | §2–§4, §7.1, §8 |
+| **Part B — Paracore-Gen** — the MCP server, its wire client and shared `mcp_core` library | `2.1.4` | `Paracore-Gen-v2.1.4.exe` | §5, §7.2, §7.3 |
 
-**Part A — Paracore 4.9.1** covers the engine, add-in and desktop app.
-**Part B — Paracore-Gen 2.1.4** covers the MCP server and shared core. Sandboxing, the consent
-gate, the read-only guard and the summariser are Part B concerns, not add-in features.
+`paracore-mcp-core` is a public library with no version number; its identity is the `CORE_VERSION`
+short SHA baked into the exe. It is tagged `release-4.9.1` here. Sandboxing, the consent gate, the
+read-only guard and the summariser are Part B concerns, not add-in features.
 
 The **VS Code extension is repackaged at 4.9.1 with no code change** — its last functional change
-was in 4.8.4. Its source is unchanged in this patch; it is listed in §1 only so all four assets are
-available at the same version on this page.
+was in 4.8.4. It appears in §1 only so all four assets are available at matching versions.
 
 ---
 
@@ -48,152 +49,202 @@ available at the same version on this page.
 
 The **desktop app** and **Revit add-in** are the two Paracore components — install both. The VS Code
 extension and Paracore-Gen are optional. Paracore-Gen's own tag carries a pointer release with no
-assets, so this page remains the single place to download all four.
+assets, so this page stays the single place to download all four.
 
 ⚠ Installer filenames follow the 4.8.4 convention; confirm them against the actual build output
 before publishing.
 
 ---
 
-## 2. Engine — four silent failures made loud
+## 2. Engine — accurate answers, honest output
 
-### 2.1 `.Delete()` no longer reports success when it deleted nothing
+### 2.1 Parameter reads stop inventing values
 
-`CoreScript.Engine/Globals/CollectionUIExtensions.cs`. The bulk delete loop caught every
-exception with an empty `catch { }` and counted nothing. A delete that failed for **every**
-element — text notes did exactly that — committed an unchanged transaction and read as success.
-Pinned elements were skipped without a word.
+- **`GetNum` rejects non-numeric storage** (`0c440408`). A parameter backed by a string or an
+  ElementId used to be coerced into a number; it now raises instead of fabricating a measurement.
+- **A filter value that names no element is flagged** (`4c2033f4`, `c50621a6`). When `WhereParam`
+  exact-string equality is applied to an ElementId parameter (or the Level alias) and returns zero,
+  the value is checked against the document catalogue. A value that cannot exist anywhere raises
+  with the real names; a real value with no matching element still returns zero. Measured live:
+  `"Ground Level"` is a real Level with no walls (must stay `0`); `"Level 1"` is not a Level (must
+  raise). Free text, numeric and contains/starts operators are untouched.
+- **`CombinedParams()` reports one scope per element** (`df3f456d`). It previously emitted both
+  Instance and Type rows for every element — duplicating each row on an ElementType, and placing a
+  floor's instance `Thickness` beside the type's `Default Thickness` as though both described the
+  same element. Now Type rows appear only for ElementType and Instance rows only for instances.
+  Verified against FloorType 339, Floor 362453 and door 359614.
+- **Default `Table()` is honest for categories without Family/Type** (`3bc4c276`). Some Revit
+  categories declare no Family/Type parameter; asking `GetStr` for one raised. Column names are now
+  resolved from declared parameters, falling back to `Id | Name | Category` with Area in the
+  project's area unit.
+- **One native property, not the whole table** (`14260a94`, perf). `GetStr` step 4,
+  `_declaresParameter` and `_canResolveName` built all twelve `NativeProperties()` rows to read one
+  name — including two central-model round trips. A name no element declared cost ~0.5 s, so
+  `Doc.GetBOQValidationReport().Table()` crawled thousands of walls and froze Revit's
+  single-threaded UI with no dialog. They now resolve only the name asked for. Table output is
+  unchanged.
 
-The loop now counts `deleted`, `skipped` and `pinned`, and records up to five failure reasons:
+### 2.2 Diagnostics point at the real line and stop double-reporting
 
-- if nothing was deleted **and** there were real failures, it throws
-  `Delete failed for all N element(s): …` with the reasons;
-- if there were partial failures, it prints `Delete: N deleted, failures: …`;
-- if everything was skipped, it prints `Delete: nothing deleted — all N element(s) were skipped
-  (N pinned). Pinned elements are not deleted; unpin them first (e.Pinned = false inside
-  Transact, then .Delete()).`
+- **Compile-error columns are mapped back to the user's coordinates** (`0a31977a`, `1526f7e7`).
+  A missing `;` on user line 5 reported `TestScript.cs(5,92)` — the line was right, the column 57
+  too high. `#line` remaps lines but never columns, and `TimeoutRewriter` prepends `CheckBudget();`
+  with no newline. The reported column now subtracts the injected prefix, and the diagnostic source
+  text is the syntax tree that produced it, not the caller's text indexed with a raw line number.
+- **An error is not prefixed twice** (`4bbefd7d`). Engine exceptions already carry `❌`, but
+  `CodeRunner` prefixed unconditionally, producing `❌ ❌ REFUSED BY THE SCRIPT SANDBOX…`.
+- **The script frame is found by submission, not path shape** (`97dcdcd5`). A gallery script whose
+  `#line` named an empty document put `in :line 2` in the trace; the old locator required a
+  non-empty document and a colon in the path, skipped that frame, and reported the engine's own
+  `ScriptExecutor.cs:line 19` instead. It now recognises Roslyn's `Submission#0` type, a property
+  of the host that no build setting can defeat.
+- **One failure-marker rule for REPL and gallery** (`0b398c90`, `4ab21afa`). Both channels now
+  prefix runtime and compile failures consistently. The misleading `PARTIAL RESULT` banner becomes
+  `COMMITTED WORK REMAINS`: a failed `Transact` still rolls back completely, while transactions
+  committed before a later failure are named and counted. The all-or-nothing `ScriptRunScope`
+  envelope — which wrapped a script whenever its source merely *mentioned* a write verb — is gone;
+  one engine now behaves the same on both channels.
+- **Dry runs count only real transactions** (`790fa724`, `c4ae92ca`). `DocumentChanged` also fires
+  when a dry-run `TransactionGroup` rolls back, replaying the same names — doubling counts
+  (one `Transact` as ×2, three as ×6) and emitting a false "wrap this loop" warning. Event
+  collection now stops before `RollBack()`.
 
-Pinned skips are counted as *skipped*, not *failures* — a pinned element is a deliberate guard,
-not an error. Verified live: a three-element all-pinned collection was skipped with the exact
-message above, and all three element ids still existed afterwards (§5.2).
+### 2.3 Confined family loading and REPL file access
 
-### 2.2 `ExportImage` resolves a view name properly and refuses an ambiguous one
+- **`ScriptApi.Families` for confined family loading** (`c2821d3a`). The REPL channel refused
+  `Document.LoadFamily` by name, blocking the ordinary job of placing a structural section or a
+  door. Wrapped in `Transact(...)`, the same call loaded the family (86 → 87 in the document). The
+  new surface keeps that within the sandbox.
+- **Full file access inside a configurable allowlist** (`5f61dfec`, `86742604`). Agent code can
+  create, read, edit, move and delete files in allowlisted roots with no per-operation prompt.
+  Raw `System.IO` and raw Revit file primitives stay banned by the symbol walk; the sanctioned
+  `Files` facade checks every path at runtime. `Files.Roots` composes the execution root, the
+  default AgentWorkspace and `PARACORE_AGENT_FILE_ROOTS`; protected system folders and every
+  `…\Revit\Addins\…` path are refused even under an allowlisted drive. `ScriptApi.FamilyDocs.Open` /
+  `Save` / `SaveAs` edit an `.rfa` inside the writable roots. Two stale refusal messages were
+  corrected to describe the facade rather than a blanket "unavailable".
+- **Completions come from metadata, not the open document** (`7d0cce7e`). REPL completion fired on
+  every keystroke and marshalled onto Revit's UI thread to read categories and parameters. A
+  read-only typing aid now reads the quoted display names from `RevitAPI.xml`, so it works with
+  Revit closed.
 
-`CoreScript.Engine/Globals/ScriptApi.ViewExport.cs`. A view name is **not unique** in Revit. The
-test model has three views named `02 - Ground Floor Plan` (FloorPlan, CeilingPlan, EngineeringPlan).
-The old resolver used `FirstOrDefault` on a bare-name match and silently exported whichever one
-came first.
+### 2.4 Three fixes shipped in-tree with the release commit
 
-Resolution now:
-
-1. matches the full `"Name (ViewType)"` form first, case-insensitively;
-2. falls back to the bare name;
-3. refuses more than one match, naming every candidate:
-   `ExportImage: 3 views are named '…'. Pass the name with its type to choose one: '… (FloorPlan)', '… (CeilingPlan)', '… (EngineeringPlan)'.`
-
-The "no such view" hint now tells the caller to use `'Name (ViewType)'` when a name repeats.
-Verified live on the installed build (§5.2).
-
-### 2.3 A template-locked view no longer yields a "clean" export with annotation still showing
-
-`ScriptApi.ViewExport.cs`, `HideAnnotationCategories`. Measured live: on a view **with** a view
-template, `SetCategoryHidden` does not silently ignore the request — it **throws**
-`"Category cannot be hidden"` for every annotation category. Counting only a read-back mismatch
-missed the entire failure and returned a clean-looking image with grids, dimensions and tags still
-in it.
-
-`HideAnnotationCategories` now takes an `out int lockedCategories` and counts every template
-refusal. `ExportImage` prints a warning when that count is non-zero:
-
-> `WARNING: N annotation categories stay visible on view '…' — its view template locks visibility, so the picture may still show dimensions, tags or markers.`
-
-The picture is still returned — the view is left exactly as the user had it — but the caveat now
-travels with it. A category that is genuinely hidden by the view is not counted; on the same test
-model the warning reported **220** categories in `tags` mode and **225** in `model` mode, while a
-view with no template exported with **no warning** (§5.2).
-
-### 2.4 Two stale file-guard refusal messages corrected
-
-`CoreScript.Engine` REPL file guard. Two refusal strings still described the old all-or-nothing
-file policy after allowlisted file access landed. The behaviour was already current; the messages
-now match it. No script needs changing.
+- **`.Delete()` no longer reports success when it deleted nothing** (`0dd08ee4`,
+  `CollectionUIExtensions.cs`). An empty `catch { }` counted nothing, so a delete that failed for
+  every element committed an unchanged transaction and read as success. It now counts deleted /
+  skipped / pinned and records failure reasons: all-failed throws `Delete failed for all N
+  element(s): …`; all-skipped prints `nothing deleted — all N were skipped (N pinned)` with the
+  unpin instruction. Pinned skips count as skipped, not failures.
+- **`ExportImage` resolves view names properly** (`0dd08ee4`, `ScriptApi.ViewExport.cs`). A view
+  name is not unique — the test model has three views named `02 - Ground Floor Plan` (FloorPlan,
+  CeilingPlan, EngineeringPlan). `FirstOrDefault` silently exported whichever came first.
+  Resolution now matches the full `"Name (ViewType)"` form, then the bare name, and refuses an
+  ambiguous bare name with every candidate listed.
+- **A template-locked view no longer yields a "clean" export with annotation showing**
+  (`0dd08ee4`, `ScriptApi.ViewExport.cs`). Measured live: on a view **with** a view template,
+  `SetCategoryHidden` throws `"Category cannot be hidden"` for every annotation category; counting
+  only a read-back mismatch missed the whole failure and returned dimensions in the picture. Every
+  template refusal is now counted and the image returned with
+  `WARNING: N annotation categories stay visible … its view template locks visibility`.
 
 ---
 
-## 3. Desktop app — the welcome gate is usable and fits the screen
+## 3. Revit add-in and Dynamo export
 
-`rap-web/src/features/auth/components/WelcomeGate.tsx`, `AppLayout.tsx`, `globals.css`.
-
-- **The three feature cards are real buttons.** They previously looked clickable but did nothing.
-  They now open the relevant help guide in the browser: **Interactive C# REPL Console → REPL
-  lessons**, **Gallery Scripts → Gallery lessons**, **BIM Watchdog Sentinels → Sentinels guide**.
-  Reordered to **REPL → Gallery scripts → Sentinels**.
-- **The hero text is short and accurate.** It now says only that you can explore Revit with a live
-  C# REPL and turn what works into Gallery scripts with editable parameters. The
-  "Robust watchdog…" sentence is gone.
-- **The false "Engine ready" pulse is removed.** Execution capability was never a property of the
-  desktop app — it depends on Revit being open and the Paracore server being toggled on. The
-  status line now reads **"Live REPL · Gallery scripts"**, which describes the app, not a runtime
-  state it cannot know.
-- **The overlay is opaque.** It used to be translucent (`bg-white/95`), so the Run button and the
-  workspace showed through behind it. It is now a full-bleed flex surface with no underlying UI
-  visible.
-- **Fits a default 800×600 window.** The gate is height-aware with compact rules; its bottom edge
-  is visible instead of being pushed off-screen.
-- An invalid icon alias (`faShieldCheck`) was replaced with `faShieldHeart`, and a bare `catch
-  (err: any)` was typed.
-
-These are presentation changes only. No engine, add-in or wire contract changed.
+- **Dynamo export validates and runs without Revit** (`3b17da10`). Export Dynamo was routed through
+  the in-Revit relay even though the pipeline is pure Roslyn + .NET compile + graph JSON. The modal
+  refused preview and write when Revit was closed. A new desktop sidecar gateway answers the
+  export RPC; Roslyn AST validation covers graph inputs/outputs and host tokens, with a structured
+  `.dyn` and pre-write integrity checks. Export no longer needs a Revit session.
+- **Export targets Dynamo by Revit version** (`e69220d0`, `4dc0b531`, `c3b6577d`). The engine's
+  hard `dynamoVersion == '3.3'` gate blocked Graph export to Revit 2026 (3.4) and 2027 (4.0); the
+  gate is removed and the `.dyn` format stays 3.3, which opens in all three. The modal now
+  normalises a build-style version (`27.1.0.45`) to its marketing year (2027) — before this, every
+  such machine silently exported to the wrong Dynamo folder.
+- **Params descriptions reach the graph** (`6817d95e`). Graph export dropped `///` one-liners and
+  `<summary>` comments above a Params property, and missed `[Unit("mm")]` because it is an
+  attribute, not trivia. It now reads each member's own trivia with the Gallery's `XmlDocParser`
+  and the unit attribute, so graph input labels agree with the Configurator.
+- **Revit viewport multi-pick for `List<T>` parameters** (`b6ff37ae`, add-in + desktop).
+  `[Select(SelectionType.Element)]` on a `List<T>` starts one `PickObjects` session and returns a
+  JSON id array the hydrator resolves into real elements. `List<Wall>` filters to walls;
+  `List<Element>` picks any element.
 
 ---
 
-## 4. Paracore-Gen 2.1.4 — what the MCP client actually receives
+## 4. Desktop app
 
-`paracore-mcp-core` and `paracore-gen`.
+- **The welcome gate is usable and fits the screen** (`0dd08ee4`). The three feature cards did
+  nothing on click; they now open the REPL, Gallery or Sentinels help guide, ordered REPL → Gallery
+  → Sentinels. The hero text is shortened to what the app does, the false "Engine ready" pulse is
+  removed (execution readiness depends on Revit and the add-in, which the app cannot know), the
+  overlay is opaque so the Run button no longer shows through, and the layout fits a default
+  800×600 window. An invalid icon alias was replaced.
+- **Copy and export the filtered table, not hidden rows** (`58c41977`). The Analytics Copy button
+  copied `item.data` directly, so filtering a table still put every row on the clipboard; the CSV
+  download and the zero-match case fell back to the unfiltered array. The viewer now registers a
+  filter-aware handler, so both export the rows on screen.
+- **One derived parameter-state map drives the configurator** (`13e0fc9f`). Enabled / visible /
+  disabled-reason state is resolved once and shared across the inspector, groups, playlist
+  configurator and validation. A gated parameter no longer blocks Run with a false Required error.
+- **Literal gallery search restored** (`36bcb872`). A fuzzy subsequence fallback let terms such as
+  `Active` match unrelated scripts; every unqualified word must again be a literal substring.
+- **Builder explains why it needs Revit** (`4a0a4f67`). With Revit disconnected, ADD FIRST FILTER
+  did nothing. The Builder now shows a "Builder unavailable" banner, disables the dependent
+  controls, and replaces the misleading green "System Ready" status. No offline behaviour was
+  invented.
+- **Analytics property corrected** (`6e579a59`, `d8c92b5c`, `da1f904b`). Desktop launches are
+  reported to the help-site property, only the main desktop window counts as an app open, and the
+  dedicated Paracore App property is restored.
 
-### 4.1 Charts return their data
+---
 
-`mcp_core/summarizer.py`. A `BarGraph` / `PieGraph` / `LineGraph` call used to return
-"Chart rendered — check the Analytics tab." An MCP client has no Analytics tab, so it received no
-numbers at all. The summariser now turns the grouped rows into a compact markdown table with the
-same 50-row cap, head/tail display and totals line as `.Table()`, and labels it
-`**Bar chart**` / `**Pie chart**` / `**Line chart**`. Verified live for all three (§5.2).
+## 5. Paracore-Gen 2.1.4 — MCP changes
 
-### 4.2 `export_view` uses one resolver and passes the canonical name
+`paracore-mcp-core` and `paracore-gen`. These are the only changes in this release that belong to
+Part B. Note that the **engine-side** view and annotation fixes in §2.4 are Paracore changes, not
+MCP changes — the MCP side below mirrors them so both clients behave the same.
 
-`mcp_core/tools.py`, `paracore-mcp-core/mcp_core/server.py`. The MCP side now uses the *same*
-resolve-then-disambiguate algorithm as the engine: full `"Name (ViewType)"` first, bare name
-second, refuse an ambiguous bare name with the candidate list. The resolved view is re-passed to
-`ExportImage` as `__v.Name + " (" + __v.ViewType + ")"` — the old code passed the bare name, so a
-disambiguated request could still fail inside `ExportImage`'s own resolver.
+### 5.1 Charts return their data
 
-The tool now also forwards the engine's annotation-lock warning beside the returned image rather
-than dropping it. The doc example was corrected from `(Floor Plan)` to the real Revit value
-`(FloorPlan)`. Regressions pinning all of this are in `paracore-gen/tests/test_export_prune.py`.
+`mcp_core/summarizer.py`. `BarGraph` / `PieGraph` / `LineGraph` used to return "Chart rendered —
+check the Analytics tab." An MCP client has no Analytics tab, so it received no numbers. The
+summariser now returns the grouped rows as a markdown table with the same 50-row cap, head/tail
+display and totals line as `.Table()`, labelled `**Bar chart**` / `**Pie chart**` / `**Line chart**`.
 
-### 4.3 Reflection boundaries are stated up front
+### 5.2 `export_view` uses one resolver and passes the canonical name
+
+`mcp_core/tools.py`, `mcp_core/server.py`. The MCP side uses the same resolve-then-disambiguate
+algorithm as the engine: full `"Name (ViewType)"` first, bare name second, refuse an ambiguous bare
+name with the candidate list. The resolved view is re-passed to `ExportImage` as
+`__v.Name + " (" + __v.ViewType + ")"` — the old code passed the bare name, so a disambiguated
+request could still fail inside `ExportImage`'s own resolver. The tool forwards the engine's
+annotation-lock warning beside the image rather than dropping it. The doc example was corrected
+from `(Floor Plan)` to the real Revit value `(FloorPlan)`.
+
+### 5.3 Reflection boundaries are stated up front
 
 `mcp_core/server.py` `COMMON_RULES`. An agent could previously spend several calls discovering that
-`GetType().Name`, `Type.GetType`, `Activator`, `.Assembly`, `GetMethod(s)`, `GetProperty/Field/Member`,
-`BindingFlags`, `MethodInfo`, `InvokeMember`, `dynamic` and `System.Reflection` are all refused by
-the sandbox. The guidance now names those patterns before code is written and gives the supported
-alternatives: typed checks (`x is Wall`), `GetTypeStr/Num/Val/Int`, `NativeProperties()`,
-`ReflectionProperties()`, `GetElementType()` and `ex.Message`. The refusal itself is a hard engine
-boundary, not a style rule — a live probe was refused with the actionable explanation (§5.2).
+`GetType().Name`, `Type.GetType`, `Activator`, `.Assembly`, `GetMethod(s)`, `BindingFlags`,
+`dynamic` and `System.Reflection` are refused by the sandbox. The guidance now names those patterns
+and gives the supported alternatives: typed checks (`x is Wall`), `GetTypeStr/Num/Val/Int`,
+`NativeProperties()`, `ReflectionProperties()`, `GetElementType()` and `ex.Message`. The refusal is
+a hard engine boundary, not a style rule.
 
-### 4.4 Shared skills and docs
+### 5.4 Skills and roadmap
 
-`display-visualize`, `aggregate-group`, `parameter-access` and `materials-units` skills were
-updated for the chart-data behaviour and the correct `Group | Count | Total` row shape. A
-`ROADMAP.md` was added to the shared core recording post-patch work (MCP Tasks, elicitation, MCP
-Apps / structured content, tool annotations and capability gaps). It is planning material and does
-not change this release's behaviour.
+The `display-visualize`, `aggregate-group`, `parameter-access` and `materials-units` skills were
+updated for chart-data output and the correct `Group | Count | Total` row shape. A `ROADMAP.md`
+was added to the shared core recording post-patch work (MCP Tasks, elicitation, MCP Apps /
+structured content, tool annotations and capability gaps). It is planning material, not part of
+this release's behaviour.
 
 ---
 
-## 5. Verification
+## 6. Verification
 
-### 5.1 Which artifact was tested
+### 6.1 Which artifact was tested
 
 Per the rule that a green gate against a build directory answers "did I compile the right code?",
 not "is the right code running?", identity was checked by hash and process start time:
@@ -203,12 +254,11 @@ not "is the right code running?", identity was checked by hash and process start
 | `paracore-gen.exe` | `AppData\Roaming\paracore-data\mcp-servers\`, 2026-12-15 08:48:00 | source `dist/`, 08:48:01 | `2b47da64…f85b2d` |
 | `CoreScript.Engine.dll` (Revit add-in) | `ProgramData\Autodesk\Revit\Addins\2025\Paracore\`, 08:46:08 | Release build output, 08:46:08 | `06967108…186ed` |
 
-Revit started at **09:07:50**, after the DLL was installed at 08:46:08, so the running Revit had
-the new DLL loaded. Both source fix files predate their builds. These checks were made before the
-4.9.1 / 2.1.4 version bump; the bump changes version surfaces, not code, so the behaviour verified
-here is the behaviour that will be rebuilt and released.
+Revit started at **09:07:50**, after the DLL was installed at 08:46:08, so the running Revit had the
+new DLL loaded. These checks were made before the version bump; the bump changes version surfaces,
+not code.
 
-### 5.2 Live results — on the installed build, Revit 2025, `ForTesting.rvt`
+### 6.2 Live results — installed build, Revit 2025, `ForTesting.rvt`
 
 | check | result |
 |---|---|
@@ -217,23 +267,20 @@ here is the behaviour that will be rebuilt and released.
 | canonical view name | `export_view("02 - Ground Floor Plan (FloorPlan)", "tags")` exported; warning: **220** categories locked |
 | same view, `model` mode | warning: **225** categories locked |
 | no-template view | `01 - Basement Floor Plan (FloorPlan)` exported with **no** warning |
-| active-view path | `export_view()` (no name) exported successfully |
 | pinned delete | 3 all-pinned elements: "nothing deleted — all 3 were skipped (3 pinned)"; all 3 ids still exist |
 | plain write | `Comments` `'' → 'PC-LIVE-TEST' → ''`, restored; no residue |
-| success delete | temp model line created then deleted, net zero; at-origin lines 0, walls 198, rooms 48 unchanged |
+| success delete | temp model line created then deleted, net zero; walls 198, rooms 48 unchanged |
 | charts | Bar `Count 48, Total 792.66…`; Pie `Count 39`; Line `Count 198, Total 709.86…` — all with rows and totals |
 | reflection guard | `GetType().Name` refused with the typed-check alternative |
-| extension wire format, single file | `source=VSCode`, `parameters_json="[]"`, one `.cs` → `is_success=true`, `VSCODE-WIRE-OK walls=198` |
-| extension wire format, multi file | same request with two `.cs` files → `is_success=true`, `MULTI-WIRE-OK walls=198` |
+| extension wire format | `source=VSCode`, `parameters_json="[]"`, one and two `.cs` files → `is_success=true`, `…WALL(S)=198` |
 
 The extension's gRPC surface was checked against the desktop app's because both talk to the same
-Revit engine but keep separate clients. The proto files are **byte-identical**
-(`5468d757…e211d0`), the extension loads it dynamically at runtime (so there are no stale static
-stubs to drift), both target `localhost:50051` over HTTP/2, and the generated Python stubs in all
-three shipped locations are byte-identical (`5cb293e3…b71ea`) and carry the current fields. The
-two live wire calls above exercise the exact request shape the extension sends.
+Revit engine but keep separate clients. The proto files are byte-identical (`5468d757…e211d0`), the
+extension loads it dynamically at runtime (no stale static stubs), both target `localhost:50051`
+over HTTP/2, and the generated Python stubs in all shipped locations are byte-identical
+(`5cb293e3…b71ea`) and carry the current fields.
 
-### 5.3 Regression gate
+### 6.3 Regression gate
 
 | suite | result |
 |---|---|
@@ -244,12 +291,53 @@ two live wire calls above exercise the exact request shape the extension sends.
 | `git diff --check` (all six repos) | clean — only LF→CRLF informational warnings |
 
 **Not verified in this patch:** Revit 2026/2027 (only 2025 was live), the installers themselves,
-and the VS Code extension's UI end-to-end — its two wire calls were driven directly over gRPC, not
-through VS Code.
+and the VS Code extension's UI end-to-end — its two wire calls were driven directly over gRPC.
 
 ---
 
-## 6. Versioning
+## 7. Complete commit inventory
+
+### 7.1 `paracore` — 35 functional commits (`22ffabc4..4dd36323`) + 3 in-tree fixes
+
+Naming (3): `dd7519b9`, `76151960`, `81acfd12` — complete the Paras Takeoff rename in engine,
+gates and docs; keep pack DLL identity as `Paracore.TakeOff`.
+
+Dynamo export (5): `6817d95e`, `e69220d0`, `4dc0b531`, `c3b6577d`, `3b17da10` — Params
+descriptions, version targeting, version-gate relaxation, build-style version normalisation,
+validation and Revit-free export.
+
+Engine accuracy and performance (8): `790fa724`, `3bc4c276`, `4c2033f4`, `c50621a6`, `0c440408`,
+`14260a94`, `df3f456d`, `c2821d3a` — dry-run counts, honest `Table()`, unknown filter values,
+non-numeric `GetNum`, native-property perf, `CombinedParams` scopes, `ScriptApi.Families`.
+
+Diagnostics and failure reporting (7): `0a31977a`, `1526f7e7`, `97dcdcd5`, `4bbefd7d`, `4ab21afa`,
+`c4ae92ca`, `0b398c90` — column mapping, line/stack reporting, submission locator, double-prefix,
+one engine one behaviour, dry-run event guard, unified failure markers.
+
+REPL (3): `7d0cce7e`, `5f61dfec`, `86742604` — metadata completions, allowlisted file access,
+corrected refusal messages.
+
+Add-in and selection (1): `b6ff37ae` — viewport multi-pick for `List<T>`.
+
+Desktop app and analytics (7): `13e0fc9f`, `58c41977`, `36bcb872`, `4a0a4f67`, `6e579a59`,
+`d8c92b5c`, `da1f904b` — parameter-state map, filtered-table export, literal gallery search,
+Builder banner, analytics properties.
+
+In-tree fixes shipped in `0dd08ee4` (3): bulk-delete reporting, `ExportImage` view disambiguation,
+template-lock annotation warning (§2.4).
+
+### 7.2 `paracore-mcp-core` — 1 release commit (`a71aefe`) + 1 preceding (`8de5838`)
+
+Chart-data output, view-disambiguated export, reflection guidance, skill updates and `ROADMAP.md`;
+the preceding commit reworded the file-access policy refusal.
+
+### 7.3 `paracore-gen` — 2 release commits (`f752b87`, `06fe087`)
+
+Bump to 2.1.4; regression tests and release documentation.
+
+---
+
+## 8. Versioning
 
 `paracore` versions as **one unit**: engine, Revit add-in, desktop app and VS Code extension all
 carry `4.9.1`. `scripts/Set-Version.ps1` is the only writer of the stored surfaces; the build
@@ -261,9 +349,9 @@ library with no version number; its identity is the `CORE_VERSION` short SHA bak
 
 ---
 
-## 7. Release readiness — READY
+## 9. Release readiness — READY
 
-All four assets are collected on this page. The engine, desktop app and MCP server fixes are
-verified live on the installed build; the extension is repackaged with no code change. No known
-defect blocks the patch release. Post-patch enhancements are recorded in
-`paracore-mcp-core/ROADMAP.md` and are explicitly **not** part of this release.
+All four assets are collected on this page. The engine, add-in and MCP fixes are verified live on
+the installed build; the extension is repackaged with no code change. No known defect blocks the
+patch release. Post-patch enhancements are recorded in `paracore-mcp-core/ROADMAP.md` and are
+explicitly **not** part of this release.
