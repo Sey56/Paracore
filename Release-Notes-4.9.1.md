@@ -246,7 +246,8 @@ lines from inside one transaction.
   `EXTENSION_METHODS.md` and the served skills instead.
 - `Println(aList)` now prints the same numbered rows as leaving that list bare, one item per line,
   instead of the CLR type name (`List`1[<>f__AnonymousType…]`). Both paths share one renderer, so
-  they cannot drift. This change is pending live verification in the desktop REPL playground.
+  they cannot drift. Verified live: `Println(GetElements("Walls").Take(3).Select(w => new { w.Id, w.Name }).ToList())`
+  and the same expression bare both give three `01 - Id = …, Name = …` rows and `Pipeline: [198 → 3]`.
 
 Live on Revit 2025 `ForTesting.rvt`:
 `GetElements("Rooms").WhereParam("Area","<",6,"m2").WhereParam("Level","02 - Ground Floor Plan").Select(…).Table()`
@@ -495,8 +496,8 @@ All four assets are collected on this page. The engine, add-in and MCP fixes are
 the installed build; the extension is repackaged with no code change. The §2.6 pipeline redesign
 was also checked live after installation — the room chain returns `[48 → 12 → 4 → table]`, a
 twelve-column delete returns `[29 → ✓ → 17]` with a single `Delete: 12 element(s).` line, and a
-no-op second run returns `[17 → 17]` with no mark. No known defect blocks the patch release.
-The `Println(list)` renderer added afterwards is **pending a live REPL check**: it passes a clean
-Release build and an 8/8 offline semantic probe, but has not yet been confirmed inside Revit.
+no-op second run returns `[17 → 17]` with no mark. The `Println(list)` renderer was also confirmed
+live in the desktop REPL playground — with and without `Println(...)`, the same list prints identical
+`01 - …` rows and `Pipeline: [198 → 3]`. No known defect blocks the patch release.
 Post-patch enhancements are recorded in `paracore-mcp-core/ROADMAP.md` and are explicitly **not**
 part of this release.
