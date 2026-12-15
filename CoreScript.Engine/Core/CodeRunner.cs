@@ -701,6 +701,7 @@ namespace CoreScript.Engine.Core
                 result.PrintLog = context.PrintLog.ToList();
                 result.ScriptName = topLevelScriptName;
                 result.PipelineDiagnostics = ExecutionGlobals.Current.Value?.PipelineDiagnostics?.ToList() ?? new List<int>();
+                result.OutputSequence = ExecutionGlobals.Current.Value?.OutputSequenceJson() ?? string.Empty;
 
                 // Structured output handling...
                 var contextType = context.GetType();
@@ -919,6 +920,7 @@ namespace CoreScript.Engine.Core
                 // Enrich result
                 result.ScriptName = topLevelScriptName;
                 result.PrintLog = context.PrintLog.ToList();
+                result.OutputSequence = ExecutionGlobals.Current.Value?.OutputSequenceJson() ?? string.Empty;
 
                 var contextType = context.GetType();
                 var structuredOutputLogProperty = contextType.GetProperty("StructuredOutputLog") ?? contextType.GetProperty("ShowOutputLog");

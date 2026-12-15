@@ -283,7 +283,7 @@ class StructuredOutputItem(_message.Message):
     def __init__(self, type: _Optional[str] = ..., data: _Optional[str] = ..., title: _Optional[str] = ..., cap_exempt: bool = ...) -> None: ...
 
 class ExecuteScriptResponse(_message.Message):
-    __slots__ = ("is_success", "output", "error_message", "error_details", "structured_output", "internal_data", "agent_summary", "pipeline_diagnostics", "user_rejected", "confirmation", "session_consent")
+    __slots__ = ("is_success", "output", "error_message", "error_details", "structured_output", "internal_data", "agent_summary", "pipeline_diagnostics", "user_rejected", "confirmation", "session_consent", "output_sequence")
     IS_SUCCESS_FIELD_NUMBER: _ClassVar[int]
     OUTPUT_FIELD_NUMBER: _ClassVar[int]
     ERROR_MESSAGE_FIELD_NUMBER: _ClassVar[int]
@@ -295,6 +295,7 @@ class ExecuteScriptResponse(_message.Message):
     USER_REJECTED_FIELD_NUMBER: _ClassVar[int]
     CONFIRMATION_FIELD_NUMBER: _ClassVar[int]
     SESSION_CONSENT_FIELD_NUMBER: _ClassVar[int]
+    OUTPUT_SEQUENCE_FIELD_NUMBER: _ClassVar[int]
     is_success: bool
     output: str
     error_message: str
@@ -306,7 +307,8 @@ class ExecuteScriptResponse(_message.Message):
     user_rejected: bool
     confirmation: str
     session_consent: str
-    def __init__(self, is_success: bool = ..., output: _Optional[str] = ..., error_message: _Optional[str] = ..., error_details: _Optional[_Iterable[str]] = ..., structured_output: _Optional[_Iterable[_Union[StructuredOutputItem, _Mapping]]] = ..., internal_data: _Optional[str] = ..., agent_summary: _Optional[str] = ..., pipeline_diagnostics: _Optional[_Iterable[int]] = ..., user_rejected: bool = ..., confirmation: _Optional[str] = ..., session_consent: _Optional[str] = ...) -> None: ...
+    output_sequence: str
+    def __init__(self, is_success: bool = ..., output: _Optional[str] = ..., error_message: _Optional[str] = ..., error_details: _Optional[_Iterable[str]] = ..., structured_output: _Optional[_Iterable[_Union[StructuredOutputItem, _Mapping]]] = ..., internal_data: _Optional[str] = ..., agent_summary: _Optional[str] = ..., pipeline_diagnostics: _Optional[_Iterable[int]] = ..., user_rejected: bool = ..., confirmation: _Optional[str] = ..., session_consent: _Optional[str] = ..., output_sequence: _Optional[str] = ...) -> None: ...
 
 class GetStatusRequest(_message.Message):
     __slots__ = ()
@@ -751,7 +753,7 @@ class ExecuteReplRequest(_message.Message):
     def __init__(self, code: _Optional[str] = ..., session_id: _Optional[str] = ..., license_tier: _Optional[str] = ..., execution_mode: _Optional[str] = ..., source: _Optional[str] = ...) -> None: ...
 
 class ExecuteReplResponse(_message.Message):
-    __slots__ = ("is_success", "output", "error_message", "structured_output", "pipeline_diagnostics", "user_rejected", "read_only_violation", "session_consent")
+    __slots__ = ("is_success", "output", "error_message", "structured_output", "pipeline_diagnostics", "user_rejected", "read_only_violation", "session_consent", "output_sequence")
     IS_SUCCESS_FIELD_NUMBER: _ClassVar[int]
     OUTPUT_FIELD_NUMBER: _ClassVar[int]
     ERROR_MESSAGE_FIELD_NUMBER: _ClassVar[int]
@@ -760,6 +762,7 @@ class ExecuteReplResponse(_message.Message):
     USER_REJECTED_FIELD_NUMBER: _ClassVar[int]
     READ_ONLY_VIOLATION_FIELD_NUMBER: _ClassVar[int]
     SESSION_CONSENT_FIELD_NUMBER: _ClassVar[int]
+    OUTPUT_SEQUENCE_FIELD_NUMBER: _ClassVar[int]
     is_success: bool
     output: str
     error_message: str
@@ -768,7 +771,8 @@ class ExecuteReplResponse(_message.Message):
     user_rejected: bool
     read_only_violation: bool
     session_consent: str
-    def __init__(self, is_success: bool = ..., output: _Optional[str] = ..., error_message: _Optional[str] = ..., structured_output: _Optional[_Iterable[_Union[StructuredOutputItem, _Mapping]]] = ..., pipeline_diagnostics: _Optional[_Iterable[int]] = ..., user_rejected: bool = ..., read_only_violation: bool = ..., session_consent: _Optional[str] = ...) -> None: ...
+    output_sequence: str
+    def __init__(self, is_success: bool = ..., output: _Optional[str] = ..., error_message: _Optional[str] = ..., structured_output: _Optional[_Iterable[_Union[StructuredOutputItem, _Mapping]]] = ..., pipeline_diagnostics: _Optional[_Iterable[int]] = ..., user_rejected: bool = ..., read_only_violation: bool = ..., session_consent: _Optional[str] = ..., output_sequence: _Optional[str] = ...) -> None: ...
 
 class GetReplCompletionsRequest(_message.Message):
     __slots__ = ("code", "caret_offset", "session_id")

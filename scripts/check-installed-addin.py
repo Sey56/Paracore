@@ -56,6 +56,8 @@ ADDIN_EXPECTED = [
     ("ScriptBodies", "gallery payload reader"),
     # round 4 — cap-exempt wire
     ("CapExempt", "structured-output DTO carries the cap-exempt flag to the proto type"),
+    # 2026-12-15 — output_sequence on both responses.
+    ("OutputSequence", "ExecuteReplResponse/ExecuteScriptResponse carry the ordered output events"),
 ]
 
 # The engine is a SEPARATE dll in the same folder and it carries half of every fix. Checking
@@ -92,6 +94,17 @@ ENGINE_EXPECTED = [
     # symbol check while reporting numbers the source no longer produces. RETARGETED, not deleted:
     # the three anchors above still name real symbols in the 4.8.4 build.
     ("_unitToken", "one rounding rule - no accessor rounds unless decimals is passed"),
+    # 2026-12-15 — units in headers, output order, trailing-; echo, GetType().Name, BuiltInParams dedupe.
+    # Without these anchors the 14:23 build passes the symbol check while the source it was
+    # built from already has UnitValue/TableColumnUnits and the output_sequence wire field.
+    ("UnitValue", "accessors return a unit-carrying value so table headers say Area (m²)"),
+    ("TableColumnUnits", "column header labelling from the unit the accessor converted to"),
+    ("OutputSequence", "ordered text/structured events travel on the REPL/script response"),
+    ("_TryEvalDiscardedTrailingExpression", "a trailing statement ending in ';' is echoed with a hint"),
+    ("IsTypeNameRead", "x.GetType().Name is allowed; the rest of System.Reflection stays refused"),
+    ("_isDuplicateParameterRow", "BuiltInParams lists a parameter once (Category was listed twice)"),
+    ("UnitValueConverter", "UnitValue/UnitText cells serialize as a bare number/string, never {Value,Unit}"),
+    ("UnitTextConverter", "UnitText cells serialize as a bare string in tables"),
 ]
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

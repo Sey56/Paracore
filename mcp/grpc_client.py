@@ -593,6 +593,9 @@ def execute_script(script_content, parameters_json, compiled_assembly=None,
                 "structured_output": structured_output_data,
                 "internal_data": response.internal_data,
                 "pipeline_diagnostics": pipeline_diags,
+                # Ordered text/table events, JSON: [["text","..."],["structured",0],...] (2026-12-15).
+                # getattr: an older add-in sends no such field and the summariser falls back to text-first.
+                "output_sequence": getattr(response, "output_sequence", ""),
                 "user_rejected": getattr(response, 'user_rejected', False),
                 # ⚠ WHO satisfied the [Confirm("WORD")] gate, if anyone:
                 #   "not_required" / "not_agent_run" / "user_confirmed" / "user_declined" / "unavailable"
@@ -1292,6 +1295,8 @@ def execute_repl(code: str, session_id: str, license_tier: str = "free",
                 "error_message": response.error_message,
                 "structured_output": structured_output_data,
                 "pipeline_diagnostics": pipeline_diags,
+                # Ordered text/table events — see execute_script (2026-12-15).
+                "output_sequence": getattr(response, "output_sequence", ""),
                 "user_rejected": getattr(response, 'user_rejected', False),
                 "read_only_violation": getattr(response, 'read_only_violation', False),
                 # ⚠ Same contract as ExecuteScript — see the note there.

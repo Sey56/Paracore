@@ -357,6 +357,13 @@ namespace CoreScript.Engine.Core
                 int line = node.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
 
                 // ── (1) namespace rule — unconditional list plus this channel's ──────
+                // ⚠ ONE ALLOWED READ (2026-12-15): `x.GetType().Name` — a type NAME is not
+                //   reflection. `object.GetType()` returns System.Type and `.Name` is inherited
+                //   from System.Reflection.MemberInfo, so this rule used to refuse the single
+                //   most natural way to ask "what is this?". It resolves nothing and invokes
+                //   nothing; every other System.Reflection symbol stays refused.
+                if (IsTypeNameRead(symbol)) continue;
+
                 string? ns = NamespaceOf(symbol);
                 if (ns != null && seen.Add(ns))
                 {
@@ -451,8 +458,53 @@ namespace CoreScript.Engine.Core
             }
         }
 
+        /// <summary>
+        /// True for exactly two members of System.Type: <c>object.GetType()</c> (the only route
+        /// to a value's runtime type) and the <c>Name</c> property inherited from MemberInfo.
+        /// Both are plain metadata reads — no resolution by name, no invocation. Everything else
+        /// in System.Reflection (GetMethod, GetProperty, Assembly, Type.GetType, Activator, …)
+        /// stays refused. See the note in <see cref="FindForbidden"/>.
+        /// </summary>
+        private static bool IsTypeNameRead(ISymbol symbol)
+        {
+            if (symbol == null) return false;
+            string? owner = symbol.ContainingType?.ToDisplayString();
+            if (owner == null) return false;
+            if (symbol is IMethodSymbol m && m.Name == "GetType" && m.Parameters.Length == 0
+                && (owner == "System.Type" || owner == "System.Object"))
+                return true;
+            if (symbol is IPropertySymbol p && p.Name == "Name"
+                && (owner == "System.Reflection.MemberInfo" || owner == "System.Type"))
+                return true;
+            return false;
+        }
+
         private static string NamespaceRefusal(string ns, ISymbol symbol, int line, bool filesRefused)
         {
+            // ⚠⚠ `x.GetType().Name` IS NOT REFLECTION (2026-12-15). `object.GetType()` returns
+            //   System.Type and `.Name` is inherited from System.Reflection.MemberInfo, so the
+            //   namespace rule refuses a plain type-name read. That is the one reflection-shaped
+            //   call an agent reaches for constantly (to branch on what an element is), and it
+            //   was refused again and again across sessions. `.Name` resolves nothing, invokes
+            //   nothing and reveals nothing a typed `x is Wall ? …` check does not already give.
+            //   Name the way forward in the refusal itself, and point at the typed helpers that
+            //   already exist: GetStr("Class") returns an element's type name through the same
+            //   native-property path, and every accessor (GetNum, GetStr, …) returns a
+            //   UnitValue/UnitText whose GetType().Name is a plain type name — e.g. "UnitValue".
+            string typeNameHint = "";
+            if (symbol is IPropertySymbol prop && prop.Name == "Name"
+                && prop.ContainingType?.ToDisplayString() == "System.Reflection.MemberInfo")
+            {
+                typeNameHint =
+                    "\n\n   `x.GetType().Name` is NOT reflection here — it only reads a type name, but\n" +
+                    "   `.Name` is inherited from System.Reflection.MemberInfo so this rule catches it.\n" +
+                "   Use a typed check instead: `x is Wall ? \"Wall\" : \"Other\"`.\n" +
+                "   On a Revit element, GetStr(\"Class\") returns the type name (e.g. \"Wall\").\n" +
+                "   Reading a type NAME is allowed (UnitValue.GetType().Name is fine); resolving\n" +
+                "   types by name at runtime — Type.GetType, GetMethod, GetProperty, Activator —\n" +
+                "   is refused deliberately and stays refused.";
+            }
+
             string tail = filesRefused
                 ? "   Everything a Revit task needs is still here: the Revit API, the Paracore\n" +
                   "   extension methods, LINQ, and the model itself. RAW file access is not —\n" +
@@ -471,7 +523,7 @@ namespace CoreScript.Engine.Core
                 "   set, so the process, the network, the registry, native code and the\n" +
                 "   reflection family cannot be named at all. If the task genuinely needs one\n" +
                 "   of them, it is the user's own action in the REPL or a gallery tool — not\n" +
-                "   an agent snippet.\n\n" + tail;
+                "   an agent snippet.\n\n" + tail + typeNameHint;
         }
 
         private static string ChannelRefusal(

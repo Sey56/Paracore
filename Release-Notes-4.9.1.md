@@ -13,7 +13,7 @@ view name, and reflection boundaries stated up front.
 > [v4.9.0](Release-Notes-4.9.0.md) is included, including Dynamo export, local Roslyn IntelliSense
 > and the Analytics-table refresh. This note covers the **35 functional commits** from
 > `22ffabc4` to `4dd36323`, plus the three in-tree fixes shipped in the release commit
-> `0dd08ee4` (§2.4). §7 is the complete inventory.
+> `0dd08ee4` (§2.5). §7 is the complete inventory.
 
 > **This is an update, not a breaking change.** No public API was removed and no signature was
 > taken away. Scripts that were already correct keep working. Most changes turn quiet wrong
@@ -96,7 +96,58 @@ before publishing.
   single-threaded UI with no dialog. They now resolve only the name asked for. Table output is
   unchanged.
 
-### 2.2 Diagnostics point at the real line and stop double-reporting
+### 2.2 Units and rounding now agree with Revit
+
+- **`GetNum(name)` with no unit returns the project's display unit.** It used to return Revit's
+  internal units, so `GetNum("Area")` gave `47.26` (ft²) while `GetStr("Area")` gave `4.391` (m²)
+  for the same metric room — an unlabelled number in a unit the caller never chose. Now an omitted
+  unit means the project's own display unit (the one `GetStr`/`GetVal` already use), so all three
+  accessors agree. An explicit unit string is still an override (`GetNum("Area","ft2")` →
+  `47.2648…`), and the value stays **exact** unless `decimals` is passed. Filters, sums and
+  aggregates keep computing in internal feet through a private `GetNumInternal`, so `WhereParam`,
+  `SumParam` and `GroupByParam` are unchanged.
+- **Tables show the full value and name their unit.** Structured-output tables used to silently
+  cut a float to 12 significant digits; they now show the value the accessor returned. The default
+  `Area` column is labelled with the project's unit (`Area (m²)` / `Area (ft²)`) instead of a bare
+  `Area`, so a number is never ambiguous. The `materials-units` and `parameter-access` skills and
+  `EXTENSION_METHODS.md` state the new contract (`decimals = -1` is exact).
+- **A projected table names the unit of every column it knows.** A `.Select(...)` that builds a
+  row from `GetNum("Area", "m2", 3)` now renders `Area (m²)` in the header; a project-unit
+  `GetNum("Area")` renders the project's unit. The unit the accessor converted to travels with the
+  value (`UnitValue`/`UnitText` — structs that still convert implicitly to `double`/`string`, so
+  existing arithmetic is unchanged). Cells stay bare numbers, so the column remains summable and
+  comparable — the unit lives in the header only, and a `UnitValue`/`UnitText` cell serializes as
+  the number or the text itself (never `{"Value": …, "Unit": …}`). `SumParam` and
+  `GroupByParam(...).Total` carry their unit the same way.
+- **`GetElements("Rooms").Table()` shows the adapted columns.** The default table for a
+  category without Family/Type parameters was documented as `Id | Name | Area (m²) | Category`
+  but returned `Id | Family | Type | Category` with empty Family/Type cells: a
+  `PipelineEnumerable<Room>` is not `IEnumerable<Element>` by a user-defined conversion, so the
+  element branch was skipped and the generic parameter-dump path ran instead. Any sequence of
+  elements now takes the element branch whatever its static type.
+- **Table cell edits write back in the unit the column was rendered in.** When you edit a numeric
+  cell in the desktop table, the number you type is interpreted in that column's unit — project
+  units for a project-unit column, or the explicit unit the column was labelled with. The unit
+  token is read from the column header and sent with the write, and superscript tokens (`m²`,
+  `ft²`, `m³`, `ft³`) are recognised as well as their ASCII forms.
+- **Output comes back in the order you wrote it.** `Println("before"); x.Table(); Println("after")`
+  used to be summarised as before → after → table because the MCP hoisted all text in front of all
+  tables. The engine now records the ordered text/table events (`output_sequence` on the REPL and
+  script responses) and the summariser replays them in order. An older add-in that sends no field
+  still gets the old text-first layout.
+- **A trailing statement ending in `;` is no longer silent.** `GetElements("Walls").Count();`
+  printed nothing because C# discards an expression statement's value. A pure trailing expression
+  is now evaluated and echoed with a note saying to drop the `;` (or `Println` it). Side-effecting
+  statements are never re-run, and the echo only fires when the expression is the whole
+  submission (a `var w = …; w.Count();` pair is not echoed).
+- **`BuiltInParams` lists `Category` once.** Revit exposes it through two built-in definitions
+  (`ELEM_CATEGORY_PARAM_MT` and `ELEM_CATEGORY_PARAM`) with the same value; the shared duplicate
+  rule used by `InstanceParams`/`Peek`/`CombinedParams` now applies here too.
+- **`x.GetType().Name` is allowed again.** The sandbox refused it because `.Name` is inherited from
+  `System.Reflection.MemberInfo`, though it is only a string. `Type.GetType`, `Activator`,
+  `GetMethod`, `GetProperty` and the rest of the reflection API stay refused.
+
+### 2.3 Diagnostics point at the real line and stop double-reporting
 
 - **Compile-error columns are mapped back to the user's coordinates** (`0a31977a`, `1526f7e7`).
   A missing `;` on user line 5 reported `TestScript.cs(5,92)` — the line was right, the column 57
@@ -121,7 +172,7 @@ before publishing.
   (one `Transact` as ×2, three as ×6) and emitting a false "wrap this loop" warning. Event
   collection now stops before `RollBack()`.
 
-### 2.3 Confined family loading and REPL file access
+### 2.4 Confined family loading and REPL file access
 
 - **`ScriptApi.Families` for confined family loading** (`c2821d3a`). The REPL channel refused
   `Document.LoadFamily` by name, blocking the ordinary job of placing a structural section or a
@@ -140,7 +191,7 @@ before publishing.
   read-only typing aid now reads the quoted display names from `RevitAPI.xml`, so it works with
   Revit closed.
 
-### 2.4 Three fixes shipped in-tree with the release commit
+### 2.5 Three fixes shipped in-tree with the release commit
 
 - **`.Delete()` no longer reports success when it deleted nothing** (`0dd08ee4`,
   `CollectionUIExtensions.cs`). An empty `catch { }` counted nothing, so a delete that failed for
@@ -215,7 +266,7 @@ before publishing.
 ## 5. Paracore-Gen 2.1.4 — MCP changes
 
 `paracore-mcp-core` and `paracore-gen`. These are the only changes in this release that belong to
-Part B. Note that the **engine-side** view and annotation fixes in §2.4 are Paracore changes, not
+Part B. Note that the **engine-side** view and annotation fixes in §2.5 are Paracore changes, not
 MCP changes — the MCP side below mirrors them so both clients behave the same.
 
 ### 5.1 Charts return their data
@@ -336,7 +387,13 @@ Desktop app and analytics (7): `13e0fc9f`, `58c41977`, `36bcb872`, `4a0a4f67`, `
 Builder banner, analytics properties.
 
 In-tree fixes shipped in `0dd08ee4` (3): bulk-delete reporting, `ExportImage` view disambiguation,
-template-lock annotation warning (§2.4).
+template-lock annotation warning (§2.5).
+
+Units and rounding (§2.2): a later change on top of this inventory — `GetNum` returns the project's
+display unit when no unit is given, tables show the full value and label the unit in the header,
+and table cell edits write back in the column's unit. Touches `ElementParamExtensions`,
+`ElementExtensions`, `CollectionAggregateExtensions`, `Output`, `UnitExtensions`,
+`EXTENSION_METHODS.md`, the `summarizer.py` cell formatter, and the desktop table viewer.
 
 ### 7.2 `paracore-mcp-core` — 1 release commit (`a71aefe`) + 1 preceding (`8de5838`)
 

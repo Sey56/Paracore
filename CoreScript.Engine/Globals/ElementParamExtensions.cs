@@ -56,8 +56,15 @@ namespace CoreScript.Engine.Globals
         /// does. Text / ElementId / yes-no values are still Revit's own strings.
         /// </para>
         /// </summary>
-        public static string GetStr(this Element e, string name, int decimals = -1)
+        public static UnitText GetStr(this Element e, string name, int decimals = -1)
         {
+            var text = _getStr(e, name, decimals, out var unit);
+            return new UnitText(text, unit);
+        }
+
+        private static string _getStr(Element e, string name, int decimals, out string unitToken)
+        {
+            unitToken = null;
             // ⚠ Guarded: step 5 below re-enters this method on the element's TYPE. That hop is gated
             //   (the type must actually declare the parameter) and terminates today, but it is a
             //   self-call — exactly the shape that overflowed the stack in GetVal. The guard costs a
@@ -89,14 +96,22 @@ namespace CoreScript.Engine.Globals
             //    element's actual parameter).
             var p = e.ResolveParam(name);
             if (p != null && p.HasValue)
-                return _numericParamDisplay(p, decimals, false) ?? FormatParamValue(e, p);
+            {
+                var exact = _numericParamDisplay(p, decimals, false, out var unit);
+                if (exact != null) { unitToken = unit; return exact; }
+                return FormatParamValue(e, p);
+            }
 
             // 2. Fall back to BuiltInParameter enum match
             if (Enum.TryParse<BuiltInParameter>(name.Replace(" ", "_").ToUpper(), out var bip))
             {
                 var bp = e.get_Parameter(bip);
                 if (bp != null && bp.HasValue)
-                    return _numericParamDisplay(bp, decimals, false) ?? FormatParamValue(e, bp);
+                {
+                    var exact = _numericParamDisplay(bp, decimals, false, out var unit);
+                    if (exact != null) { unitToken = unit; return exact; }
+                    return FormatParamValue(e, bp);
+                }
             }
 
             // 2b. "Id" is the element's own handle, not a parameter — and it is the handle every
@@ -129,7 +144,11 @@ namespace CoreScript.Engine.Globals
                         {
                             string token = UnitExtensions._unitToken(
                                 e.Document.GetUnits().GetFormatOptions(SpecTypeId.Length).GetUnitTypeId());
-                            if (token != null) return d.FormatValueOnly(token, decimals);
+                            if (token != null)
+                            {
+                                if (token.Length > 0) unitToken = token;
+                                return d.FormatValueOnly(token, decimals);
+                            }
                         }
                         catch { }
                         double n = decimals < 0 ? d : Math.Round(d, decimals, MidpointRounding.AwayFromZero);
@@ -185,7 +204,12 @@ namespace CoreScript.Engine.Globals
             if (typeId != null && typeId != ElementId.InvalidElementId)
             {
                 var type = e.Document.GetElement(typeId);
-                if (type != null && _declaresParameter(type, name)) return type.GetStr(name, decimals);
+                if (type != null && _declaresParameter(type, name))
+                {
+                    var typeText = _getStr(type, name, decimals, out var typeUnit);
+                    unitToken = typeUnit;
+                    return typeText;
+                }
             }
 
             // ⚠⚠ "NOT FOUND" IS A CLAIM, SO CHECK IT BEFORE MAKING IT (fixed 2026-10-27).
@@ -894,11 +918,16 @@ namespace CoreScript.Engine.Globals
         }
 
         /// <summary> Gets the parameter value converted to a specific unit as a string (no suffix).
-        /// Exact by default (decimals = -1); pass decimals to round. </summary>
-        public static string GetStr(this Element e, string name, string unit, int decimals = -1)
+        /// Exact by default (decimals = -1); pass decimals to round. No unit → the project's
+        /// display unit, same as GetStr(name).
+        /// <para>⚠ Returns <see cref="UnitText"/> (implicitly a string) carrying the unit so a
+        /// table column built from it can be labelled with it (2026-12-15).</para> </summary>
+        public static UnitText GetStr(this Element e, string name, string unit, int decimals = -1)
         {
             if (e == null) return "";
-            return e.GetNum(name).FormatValueOnly(unit, decimals);
+            // No unit supplied → the project's display unit, same as GetStr(name) (2026-12-15).
+            if (string.IsNullOrWhiteSpace(unit)) return e.GetStr(name, decimals);
+            return new UnitText(e.GetNumInternal(name).FormatValueOnly(unit, decimals), unit);
         }
 
         /// <summary>
@@ -944,8 +973,13 @@ namespace CoreScript.Engine.Globals
             return null;
         }
 
-        /// <summary> Gets the parameter value as a double (Internal Units). Falls back to C# Property. </summary>
-        public static double GetNum(this Element e, string name)
+        /// <summary>
+        /// Raw parameter value in REVIT INTERNAL UNITS (feet / square feet). This is the
+        /// engine-internal arithmetic path — filters, sums and unit-explicit overloads call
+        /// this so they keep comparing and summing like-for-like. Public callers want
+        /// <see cref="GetNum(Element,string)"/>, which reports in the project's display unit.
+        /// </summary>
+        internal static double GetNumInternal(this Element e, string name)
         {
             // ⚠ Guarded for symmetry with GetStr/GetVal — same family, same self-call shape.
             using var _guard = Runtime.ScriptGuard.Enter("GetNum");
@@ -1009,7 +1043,7 @@ namespace CoreScript.Engine.Globals
                 var type = e.Document.GetElement(typeId);
                 // ⚠ Gated for the same reason as GetStr: the type must not answer for the
                 //   element, and must not warn on its behalf. See the note in GetStr step 5.
-                if (type != null && _declaresParameter(type, name)) return type.GetNum(name);
+                if (type != null && _declaresParameter(type, name)) return type.GetNumInternal(name);
             }
 
             // ⚠⚠ A SILENT ZERO IS THE WORST ANSWER THIS METHOD CAN GIVE (fixed 2026-10-27).
@@ -1022,6 +1056,58 @@ namespace CoreScript.Engine.Globals
                 _throwIfCategoryLacksParameter(e, name, "GetNum");
             }
             return 0.0;
+        }
+
+        /// <summary>
+        /// Gets a numeric parameter in the PROJECT'S display unit, EXACT unless decimals supplied.
+        /// <para>
+        /// ⚠⚠ UNIT RULE (2026-12-15). Omitting the unit used to mean "Revit internal units"
+        /// (feet / square feet) — so <c>GetNum("Area")</c> returned 47.26 while
+        /// <c>GetStr("Area")</c> returned 4.391 (m²) for the SAME room in a metric project. An
+        /// agent asking for "the area" got an unlabelled number in a unit it never chose. Now an
+        /// omitted unit means the project's own display unit, resolved from the parameter's unit
+        /// type (the same source <see cref="_numericParamDisplay"/> uses), so GetNum and GetStr
+        /// agree. An explicit unit still overrides; decimals=-1 stays exact. The raw internal
+        /// value is preserved through <see cref="GetNumInternal"/> for filters/sums/aggregates.
+        /// </para>
+        /// </summary>
+        public static UnitValue GetNum(this Element e, string name, int decimals = -1)
+        {
+            using var _guard = Runtime.ScriptGuard.Enter("GetNum");
+
+            double raw = e.GetNumInternal(name);
+            string token = _projectUnitToken(e, name);
+            double value = string.IsNullOrEmpty(token)
+                ? raw
+                : raw.OutputUnit(token, -1);
+            double rounded = decimals < 0 ? value : Math.Round(value, decimals, MidpointRounding.AwayFromZero);
+            // Carries the project unit so a table header can say "Area (m²)" (2026-12-15).
+            return new UnitValue(rounded, string.IsNullOrEmpty(token) ? null : token);
+        }
+
+        /// <summary>
+        /// Resolve the unit token the PROJECT displays for a parameter — the same
+        /// <c>p.GetUnitTypeId()</c> source GetStr/GetVal use, so all three accessors agree.
+        /// Returns "" for a unitless/boolean value and for a parameter we cannot convert
+        /// exactly (fractional feet+inches), in which case GetNum keeps the raw internal value.
+        /// </summary>
+        internal static string _projectUnitToken(Element e, string name)
+        {
+            if (e == null) return "";
+            var p = e.ResolveParam(name);
+            if (p == null && Enum.TryParse<BuiltInParameter>(name.Replace(" ", "_").ToUpper(), out var bip))
+                p = e.get_Parameter(bip);
+            if (p != null && p.StorageType == StorageType.Double)
+                return UnitExtensions._unitToken(p.GetUnitTypeId()) ?? "";
+            // A type may own the parameter when the instance does not.
+            var typeId = e.GetTypeId();
+            if (typeId != null && typeId != ElementId.InvalidElementId)
+            {
+                var type = e.Document.GetElement(typeId);
+                if (type != null && type != e && _declaresParameter(type, name))
+                    return _projectUnitToken(type, name);
+            }
+            return "";
         }
 
         /// <summary> Gets the parameter value as an integer. Falls back to C# Property. </summary>
@@ -1082,8 +1168,15 @@ namespace CoreScript.Engine.Globals
         /// yes-no values are still Revit's own strings.
         /// </para>
         /// </summary>
-        public static string GetVal(this Element e, string name, int decimals = -1)
+        public static UnitText GetVal(this Element e, string name, int decimals = -1)
         {
+            var text = _getVal(e, name, decimals, out var unit);
+            return new UnitText(text, unit);
+        }
+
+        private static string _getVal(Element e, string name, int decimals, out string unitToken)
+        {
+            unitToken = null;
             // ⚠ Guarded because THIS method is one leg of the cycle that killed Revit on 2026-10-27:
             //   GetVal → GetTypeVal → GetElementType (returns self) → GetVal. The stack check fires
             //   before the guard page, so a recurrence is a catchable exception, not 0xc00000fd.
@@ -1099,15 +1192,15 @@ namespace CoreScript.Engine.Globals
 
             if (p != null)
             {
-                var exact = _numericParamDisplay(p, decimals, true);
-                if (exact != null) return exact;
+                var exact = _numericParamDisplay(p, decimals, true, out var unit);
+                if (exact != null) { unitToken = unit; return exact; }
                 var formatted = p.AsValueString();
                 if (!string.IsNullOrEmpty(formatted)) return formatted;
                 if (p.StorageType == StorageType.String) return p.AsString() ?? "-";
             }
 
-            var fallback = e.GetStr(name, decimals);
-            if (!string.IsNullOrEmpty(fallback)) return fallback;
+            var fallback = _getStr(e, name, decimals, out var fallbackUnit);
+            if (!string.IsNullOrEmpty(fallback)) { unitToken = fallbackUnit; return fallback; }
 
             // ⚠⚠ A TYPE IS ITS OWN TYPE — so this fallback MUST NOT fire on a type receiver.
             //   `GetElementType()` returns `e` for an ElementType (it has to: `GetTypeId()` is -1
@@ -1126,15 +1219,25 @@ namespace CoreScript.Engine.Globals
             if (e is ElementType) return "-";
 
             var typeVal = e.GetTypeVal(name, decimals);
-            return string.IsNullOrEmpty(typeVal) || typeVal == "-" ? "-" : typeVal;
+            unitToken = typeVal.Unit;
+            string typeValText = (string)typeVal;
+            return string.IsNullOrEmpty(typeValText) || typeValText == "-" ? "-" : typeValText;
         }
 
-        /// <summary> Gets the formatted value string in a specific unit (with suffix).
-        /// Exact by default (decimals = -1); pass decimals to round. </summary>
-        public static string GetVal(this Element e, string name, string unit, int decimals = -1)
+        /// <summary>
+        /// Gets the formatted value string in a specific unit (with suffix).
+        /// Exact by default (decimals = -1); pass decimals to round. No unit → the project's
+        /// display unit, same as GetVal(name).
+        /// <para>⚠ Returns <see cref="UnitText"/> (implicitly a string) carrying the unit, so a
+        /// table column built from it can be labelled "Area (m²)" — the unit stays in the header
+        /// instead of repeating in every cell (2026-12-15).</para>
+        /// </summary>
+        public static UnitText GetVal(this Element e, string name, string unit, int decimals = -1)
         {
             if (e == null) return "-";
-            return e.GetNum(name).FormatUnit(unit, decimals);
+            // No unit supplied → the project's display unit, same as GetVal(name) (2026-12-15).
+            if (string.IsNullOrWhiteSpace(unit)) return e.GetVal(name, decimals);
+            return new UnitText(e.GetNumInternal(name).FormatUnit(unit, decimals), unit);
         }
 
         /// <summary>
@@ -1149,9 +1252,21 @@ namespace CoreScript.Engine.Globals
         /// round deliberately.
         /// </para>
         /// </summary>
-        public static double GetNum(this Element e, string name, string unit, int decimals = -1)
+        /// <summary>
+        /// Gets a numeric parameter in a specific unit. Exact by default (decimals = -1); pass
+        /// decimals to round. No unit → the project's display unit, same as GetNum(name).
+        /// <para>
+        /// ⚠ RETURNS <see cref="UnitValue"/> (implicitly a double) so a table built from this
+        /// projection can label the column with the unit it was rendered in — "Area (m²)" for
+        /// <c>GetNum("Area", "m2", 3)</c> (2026-12-15). Arithmetic, comparisons and LINQ all
+        /// see a plain double.
+        /// </para>
+        /// </summary>
+        public static UnitValue GetNum(this Element e, string name, string unit, int decimals = -1)
         {
-            return e.GetNum(name).OutputUnit(unit, decimals);
+            // No unit supplied → the project's display unit, same as GetNum(name) (2026-12-15).
+            if (string.IsNullOrWhiteSpace(unit)) return e.GetNum(name, decimals);
+            return new UnitValue(e.GetNumInternal(name).OutputUnit(unit, decimals), unit);
         }
 
         // ── Type parameter wrappers ──────────────────────────────────────
@@ -1183,13 +1298,13 @@ namespace CoreScript.Engine.Globals
         }
 
         public static string GetTypeStr(this Element e, string name, int decimals = -1) => e.GetElementType()?.GetStr(name, decimals) ?? "";
-        public static string GetTypeStr(this Element e, string name, string unit, int decimals = -1) => e.GetElementType()?.GetStr(name, unit, decimals) ?? "";
+        public static UnitText GetTypeStr(this Element e, string name, string unit, int decimals = -1) => e.GetElementType()?.GetStr(name, unit, decimals) ?? "";
         public static double GetTypeNum(this Element e, string name) => e.GetElementType()?.GetNum(name) ?? 0.0;
         /// <summary>Type-parameter twin of GetNum(name, unit) — exact by default, decimals = -1 means no rounding.</summary>
-        public static double GetTypeNum(this Element e, string name, string unit, int decimals = -1) => e.GetElementType()?.GetNum(name, unit, decimals) ?? 0.0;
+        public static UnitValue GetTypeNum(this Element e, string name, string unit, int decimals = -1) => e.GetElementType()?.GetNum(name, unit, decimals) ?? 0.0;
         public static int GetTypeInt(this Element e, string name) => e.GetElementType()?.GetInt(name) ?? 0;
-        public static string GetTypeVal(this Element e, string name, int decimals = -1) => e.GetElementType()?.GetVal(name, decimals) ?? "-";
-        public static string GetTypeVal(this Element e, string name, string unit, int decimals = -1) => e.GetElementType()?.GetVal(name, unit, decimals) ?? "-";
+        public static UnitText GetTypeVal(this Element e, string name, int decimals = -1) => e.GetElementType()?.GetVal(name, decimals) ?? new UnitText("-", null);
+        public static UnitText GetTypeVal(this Element e, string name, string unit, int decimals = -1) => e.GetElementType()?.GetVal(name, unit, decimals) ?? new UnitText("-", null);
 
         // ── Helpers ──────────────────────────────────────────────────────
 
@@ -1201,7 +1316,16 @@ namespace CoreScript.Engine.Globals
         /// cannot convert) — the caller then falls back to Revit's own value string.
         /// </summary>
         internal static string _numericParamDisplay(Parameter p, int decimals, bool withSuffix)
+            => _numericParamDisplay(p, decimals, withSuffix, out _);
+
+        /// <summary>
+        /// Same as <see cref="_numericParamDisplay(Parameter,int,bool)"/> and also reports the
+        /// unit token the text was rendered in (null when none applied) so a table column can
+        /// carry the unit in its header (2026-12-15).
+        /// </summary>
+        internal static string _numericParamDisplay(Parameter p, int decimals, bool withSuffix, out string unitToken)
         {
+            unitToken = null;
             if (p == null || p.StorageType != StorageType.Double || !p.HasValue) return null;
             try
             {
@@ -1213,6 +1337,7 @@ namespace CoreScript.Engine.Globals
                     double n = decimals < 0 ? raw : Math.Round(raw, decimals, MidpointRounding.AwayFromZero);
                     return n.ToString(CultureInfo.InvariantCulture);
                 }
+                unitToken = token;
                 return withSuffix
                     ? raw.FormatUnit(token, decimals)
                     : raw.FormatValueOnly(token, decimals);

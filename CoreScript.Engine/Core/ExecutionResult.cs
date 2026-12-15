@@ -23,6 +23,13 @@ namespace CoreScript.Engine.Core
         /// </summary>
         public List<int> PipelineDiagnostics { get; set; } = new();
 
+        /// <summary>
+        /// The run's output events in the order they happened — JSON: [["text","..."],["structured",0],...]
+        /// (2026-12-15). Carried to the wire as output_sequence so text and tables are rendered
+        /// in the order the script emitted them.
+        /// </summary>
+        public string OutputSequence { get; set; } = string.Empty;
+
         // ✅ Added: log buffer for Print(...) output
         public List<string> PrintLog { get; set; } = new();
 

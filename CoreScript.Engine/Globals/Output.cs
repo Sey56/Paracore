@@ -73,13 +73,58 @@ namespace CoreScript.Engine.Globals
             {
                 return; // Suppress empty data structures entirely
             }
+
+            // ⚠ A TABLE COLUMN'S UNIT BELONGS IN ITS HEADER (2026-12-15). Unit-taking accessors
+            //   (GetNum/GetVal/GetStr with a unit, or the project-unit default) return
+            //   UnitValue/UnitText, which remember the unit they converted to. A projection
+            //   like .Select(rm => new { Area = rm.GetNum("Area", "m2", 3) }) therefore reaches
+            //   here with the unit still attached — label the column "Area (m²)" so the number
+            //   is never ambiguous. Tables whose columns carry no unit are left untouched.
+            if (type == TypeTable && toSerialize is System.Collections.IEnumerable rows && !(toSerialize is string))
+            {
+                toSerialize = ApplyColumnUnits(rows);
+            }
+
             var json = JsonSerializer.Serialize(toSerialize, ExecutionGlobals.SerializerOptions);
+            // Index of this item among the run's structured outputs — the "structured" events
+            // in ExecutionGlobals.OutputSequence point at it (2026-12-15, output ordering).
+            int structuredIndex = ExecutionGlobals.Current.Value?.OutputSequence.Count(
+                ev => ev is object[] pair && pair.Length == 2 && (pair[0] as string) == "structured") ?? 0;
             _context.AddStructuredOutput(type, json, capExempt);
+            ExecutionGlobals.RecordOutput("structured", structuredIndex);
 
             // Pipeline diagnostic: mark visualization as rendered
             // -1 = chart-type, -2 = table
             int marker = type.StartsWith(ChartPrefix) ? -1 : -2;
             ExecutionGlobals.TrackPipeline(marker);
+        }
+
+        /// <summary>
+        /// Renames table headers that carry a unit: a row dictionary key "Area" whose values are
+        /// <see cref="UnitValue"/>/<see cref="UnitText"/> in m² becomes "Area (m²)". Only the
+        /// header changes — cell values stay bare numbers so the column remains summable.
+        /// </summary>
+        private static object ApplyColumnUnits(System.Collections.IEnumerable rows)
+        {
+            var list = rows.Cast<object>().ToList();
+            var units = TableColumnUnits.ForRows(list);
+            if (units.Count == 0) return rows;
+
+            var result = new List<object>(list.Count);
+            foreach (var row in list)
+            {
+                if (row is IDictionary<string, object> dict)
+                {
+                    var renamed = new Dictionary<string, object>(dict.Count);
+                    foreach (var kv in dict) renamed[TableColumnUnits.Label(kv.Key, units)] = kv.Value;
+                    result.Add(renamed);
+                }
+                else
+                {
+                    result.Add(row);
+                }
+            }
+            return result;
         }
 
         /// <summary>
@@ -211,6 +256,21 @@ namespace CoreScript.Engine.Globals
                 return list.Count == 0 ? null : list;
             }
 
+            // A single anonymous-type row (e.Table() on a projection) serializes as ONE row
+            // dictionary — the same shape a one-element list produces, so the table renders
+            // with one data row instead of a flattened object (2026-12-15).
+            var singleType = data.GetType();
+            if (singleType.Name.StartsWith("<>") &&
+                singleType.IsDefined(typeof(System.Runtime.CompilerServices.CompilerGeneratedAttribute), false))
+            {
+                var dict = new Dictionary<string, object>();
+                foreach (var prop in singleType.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+                {
+                    dict[prop.Name] = prop.GetValue(data);
+                }
+                return new List<object> { dict };
+            }
+
             return data;
         }
 
@@ -269,16 +329,19 @@ namespace CoreScript.Engine.Globals
             {
                 // The raw value is in Revit's internal square feet. Convert to the PROJECT's
                 // area unit, not a hard-coded m2 — a metric project shows m2, an imperial one ft2.
-                double raw = e.GetNum("Area");
+                double raw = e.GetNumInternal("Area");
                 var projectUnit = e.Document.GetUnits()
                     .GetFormatOptions(SpecTypeId.Area).GetUnitTypeId();
                 string token = UnitExtensions._unitToken(projectUnit);
-                if (string.IsNullOrEmpty(token)) return e.GetVal("Area");
-                return raw.FormatUnit(token, 2);
+                // Value only — the unit lives in the "Area (m²)" column header, so a cell is a
+                // bare number the reader can compare across rows. GetNumInternal keeps `raw`
+                // in internal square feet for this conversion.
+                if (string.IsNullOrEmpty(token)) return e.GetNum("Area", 2).ToString(null, CultureInfo.InvariantCulture);
+                return raw.FormatValueOnly(token, 2);
             }
             catch
             {
-                try { return e.GetVal("Area"); }
+                try { return e.GetNum("Area", 2).ToString(null, CultureInfo.InvariantCulture); }
                 catch { return ""; }
             }
         }
@@ -319,13 +382,30 @@ namespace CoreScript.Engine.Globals
             bool useFallback = !hasFamily || !hasType;
             bool hasArea = useFallback && first.HasParam("Area");
 
+            // An unlabeled number is an ambiguous number. Label the default Area column with
+            // the project's own unit ("Area (m²)" in metric, "Area (ft²)" in imperial) so a
+            // reader never has to guess which unit the value is in (2026-12-15).
+            string areaHeader = "Area";
+            if (hasArea)
+            {
+                try
+                {
+                    var projectUnit = first.Document.GetUnits()
+                        .GetFormatOptions(SpecTypeId.Area).GetUnitTypeId();
+                    string token = UnitExtensions._unitToken(projectUnit);
+                    if (!string.IsNullOrEmpty(token))
+                        areaHeader = "Area (" + UnitExtensions._displayUnit(token) + ")";
+                }
+                catch { /* keep the bare header if the project unit cannot be read */ }
+            }
+
             return list.Select(e =>
             {
                 var row = new Dictionary<string, object> { ["Id"] = e.Id.Value };
                 if (useFallback) row["Name"] = TableColumn(e, "Name");
                 if (hasFamily) row["Family"] = TableColumn(e, familyName!);
                 if (hasType) row["Type"] = TableColumn(e, typeName!);
-                if (hasArea) row["Area"] = TableArea(e);
+                if (hasArea) row[areaHeader] = TableArea(e);
                 row["Category"] = e.Category?.Name ?? "";
                 return (object)row;
             });

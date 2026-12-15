@@ -257,6 +257,16 @@ message ExecuteScriptResponse {
   //     "already_granted" a person allowed it earlier in this session (no dialog this call)
   //     "denied"          a person clicked Block — nothing executed
   string session_consent = 11;
+
+  // ── OUTPUT ORDER (2026-12-15) ──────────────────────────────────────────────
+  // The run's output events in the order they happened, as a JSON array:
+  //   [["text", "line"], ["structured", 0], ["text", "after"], ["structured", 1]]
+  // "text" = one Println/Print message (Output holds them joined, as before);
+  // "structured" = index into structured_output. Text and tables travel in two
+  // separate fields with no relative order, so a script that prints, shows a table,
+  // then prints again used to come back with both texts before the table. Empty for
+  // runs that emitted nothing ordered (errors, dry runs).
+  string output_sequence = 12;
 }
 
 message GetStatusRequest {
@@ -554,6 +564,16 @@ message ExecuteReplResponse {
   bool user_rejected = 6;        // session gate: user clicked Reject
   bool read_only_violation = 7;  // read_only code contained write operations
   string session_consent = 8;    // session gate — see ExecuteScriptResponse.session_consent
+
+  // ── OUTPUT ORDER (2026-12-15) ──────────────────────────────────────────────
+  // The run's output events in the order they happened, as a JSON array:
+  //   [["text", "line"], ["structured", 0], ["text", "after"], ["structured", 1]]
+  // "text" = one Println/Print message (Output holds them joined, as before);
+  // "structured" = index into structured_output. Text and tables travel in two
+  // separate fields with no relative order, so a script that prints, shows a table,
+  // then prints again used to come back with both texts before the table. Empty for
+  // runs that emitted nothing ordered (errors, dry runs).
+  string output_sequence = 9;
 }
 
 // ---------------------------------------------------------------------------

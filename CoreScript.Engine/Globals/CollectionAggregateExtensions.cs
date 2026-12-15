@@ -24,15 +24,27 @@ namespace CoreScript.Engine.Globals
         ///
         /// Sums raw internal values first, then converts once — no per-element rounding loss.
         /// </summary>
-        public static double SumParam<T>(this IEnumerable<T> elements, string name, string unit = null, int decimals = -1)
+        public static UnitValue SumParam<T>(this IEnumerable<T> elements, string name, string unit = null, int decimals = -1)
             where T : Element
         {
             var src = elements as IList<T> ?? elements.ToList();
             _requireAnswerableName(src, name, "SumParam");
 
-            var resolvedUnit = unit ?? InferUnit(name);
-            var rawSum = src.Sum(e => e.GetNum(name));
-            return rawSum.OutputUnit(resolvedUnit, decimals);
+            // ⚠ UNIT RESOLUTION (2026-12-15). An explicit unit is used as given. With no unit
+            //   the total is in the PROJECT's display unit for the parameter's spec — the same
+            //   unit GetNum(name) shows — not a name-guessed metric unit. A sum of Areas in a
+            //   project set to ft² must be ft², not m²; and a parameter the name heuristic does
+            //   not recognise must not be silently treated as m³.
+            var first = src.FirstOrDefault(e => e != null);
+            string projectToken = ElementExtensions._projectUnitToken(first, name);
+            string resolvedUnit = !string.IsNullOrEmpty(unit)
+                ? unit
+                : (!string.IsNullOrEmpty(projectToken) ? projectToken : InferUnit(name));
+            // Sum raw internal values first, then convert once — no per-element rounding loss.
+            // GetNumInternal keeps this arithmetic in feet regardless of the project's display
+            // unit; a public GetNum would inject project units into the sum.
+            var rawSum = src.Sum(e => e.GetNumInternal(name));
+            return new UnitValue(rawSum.OutputUnit(resolvedUnit, decimals), resolvedUnit);
         }
 
         /// <summary>
@@ -163,7 +175,7 @@ namespace CoreScript.Engine.Globals
 
         private static double GetNumGeneric<T>(T item, string name) where T : class
         {
-            if (item is Element e) return e.GetNum(name);
+            if (item is Element e) return e.GetNumInternal(name);
 
             var prop = item.GetType().GetProperty(name, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.IgnoreCase);
             if (prop != null)
@@ -236,11 +248,22 @@ namespace CoreScript.Engine.Globals
                     // ⚠ 2026-11-12: a grouped total is a QUANTITY, so it is exact like SumParam.
                     //   It used to be Math.Round(..., 3) with no way to opt out — the last
                     //   unconditional rounding in the engine.
-                    obj.Total = g.Sum(e =>
+                    // ⚠ UNIT (2026-12-15). Total used to be a plain double summed in "ft"
+                    //   when no unit was passed — a length unit on an area total. Now it is a
+                    //   UnitValue carrying the unit it was converted to, so the table header
+                    //   says "Total (m²)" / "Total (ft²)": the passed unit, or the project's
+                    //   display unit for the parameter's spec when none was passed.
+                    var anyEl = g.Select(e => e as Element).FirstOrDefault();
+                    string projectToken = ElementExtensions._projectUnitToken(anyEl, sum);
+                    string rowUnit = !string.IsNullOrEmpty(unit)
+                        ? unit
+                        : (!string.IsNullOrEmpty(projectToken) ? projectToken : "ft");
+                    double total = g.Sum(e =>
                     {
-                        if (e is Element el) return el.GetNum(sum, string.IsNullOrEmpty(unit) ? "ft" : unit);
+                        if (e is Element el) return el.GetNumInternal(sum).OutputUnit(rowUnit, -1);
                         return GetNumGeneric(e, sum);
                     });
+                    obj.Total = new UnitValue(total, rowUnit);
                     return (object)obj;
                 }).ToList();
             ExecutionGlobals.Current.Value?.PipelineDiagnostics.Add(results.Count);

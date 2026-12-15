@@ -448,6 +448,8 @@ namespace Paracore.Addin.Handlers
                 IsSuccess = finalResult.IsSuccess,
                 Output = combinedOutput,
                 ErrorMessage = finalResult.ErrorMessage ?? "",
+                // ⚠ Ordered text + table events (2026-12-15); see ExecutionResult.OutputSequence.
+                OutputSequence = finalResult.OutputSequence ?? string.Empty,
                 // ⚠ Set on EVERY path out of this method that reaches the gate — see ConfirmationStatus.
                 Confirmation = confirmationStatus,
                 // ⚠ Same rule for the session gate: a caller must be able to tell a run a PERSON

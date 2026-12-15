@@ -381,7 +381,7 @@ namespace Paracore.Addin.Handlers
         /// there is, which is exactly the state this method was written to end, so it is logged.
         /// </para>
         /// </summary>
-        private async Task<(bool isSuccess, string output, string error, List<string> structuredOutput)>
+        private async Task<(bool isSuccess, string output, string error, List<string> structuredOutput, string outputSequence, string? discardedValue)>
             ExecuteReadOnlyWithRollbackAsync(string code, string sessionId, ServerContext context, string licenseTier)
         {
             var doc = _uiApp?.ActiveUIDocument?.Document;
@@ -390,7 +390,7 @@ namespace Paracore.Addin.Handlers
                 System.Diagnostics.Debug.WriteLine(
                     "[ReplHandler] read-only: no writable document, so no transaction group — "
                     + "the pattern scan is the only guard for this call.");
-                return await ReplSessionManager.ExecuteAsync(code, sessionId, context, licenseTier);
+                return await ReplSessionManager.ExecuteDetailedAsync(code, sessionId, context, licenseTier);
             }
 
             Autodesk.Revit.DB.TransactionGroup group = null;
@@ -405,12 +405,12 @@ namespace Paracore.Addin.Handlers
                     $"[ReplHandler] read-only: transaction group could not be opened ({ex.Message}) — "
                     + "falling back to the pattern scan.");
                 group?.Dispose();
-                return await ReplSessionManager.ExecuteAsync(code, sessionId, context, licenseTier);
+                return await ReplSessionManager.ExecuteDetailedAsync(code, sessionId, context, licenseTier);
             }
 
             try
             {
-                var result = await ReplSessionManager.ExecuteAsync(code, sessionId, context, licenseTier);
+                var result = await ReplSessionManager.ExecuteDetailedAsync(code, sessionId, context, licenseTier);
 
                 string rollbackError = TryRollBack(group);
                 if (rollbackError != null)
@@ -423,7 +423,9 @@ namespace Paracore.Addin.Handlers
                             + "the model untouched, and Revit refused to undo it: " + rollbackError
                             + "\n   The model may have been MODIFIED. Re-read it before trusting any "
                             + "count from this call.",
-                            result.structuredOutput);
+                            result.structuredOutput,
+                            result.outputSequence,
+                            result.discardedValue);
                 }
                 return result;
             }
@@ -519,18 +521,21 @@ namespace Paracore.Addin.Handlers
                     return readOnly
                         ? await ExecuteReadOnlyWithRollbackAsync(
                             request.Code, request.SessionId, context, request.LicenseTier)
-                        : await ReplSessionManager.ExecuteAsync(
+                        : await ReplSessionManager.ExecuteDetailedAsync(
                             request.Code, request.SessionId, context, request.LicenseTier);
                 });
 
                 // Unwrap the nested task result
-                var (isSuccess, output, error, structuredOutput) = await result;
+                var (isSuccess, output, error, structuredOutput, outputSequence, _) = await result;
 
                 var response = new ExecuteReplResponse
                 {
                     IsSuccess = isSuccess,
                     Output = output,
                     ErrorMessage = error,
+                    // ⚠ The ordered record of text + table events (2026-12-15): the MCP
+                    //   summariser renders text and tables in this order instead of text-first.
+                    OutputSequence = outputSequence ?? string.Empty,
                     // ⚠ Reported on the success path too — "a person allowed this" and "no gate
                     //   at all" must not look alike to the caller. See SessionGate.Decision.
                     SessionConsent = gate.Status

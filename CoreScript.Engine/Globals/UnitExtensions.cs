@@ -210,7 +210,7 @@ namespace CoreScript.Engine.Globals
         /// to one canonical suffix, and areas/volumes get a real superscript so a printed number
         /// is unambiguous ("m2" reads as a product; "m²" reads as an area).
         /// </summary>
-        private static string _displayUnit(string unit)
+        internal static string _displayUnit(string unit)
         {
             switch ((unit ?? "").Trim().ToLowerInvariant())
             {

@@ -66,15 +66,28 @@ namespace CoreScript.Engine.Globals
         {
             if (e == null) return new SchemaRows(null);
 
-            return new SchemaRows(e.Parameters.Cast<Parameter>()
-                .Where(p => p.Definition is InternalDefinition)
-                .Select(p => new
-                {
-                    Name = p.Definition.Name,
-                    BIP = ((InternalDefinition)p.Definition).BuiltInParameter.ToString(),
-                    Value = _valueOf(p, e)
-                })
-                .OrderBy(x => x.Name));
+            // ⚠ SAME DUPLICATE RULE AS InstanceParams/CombinedParams/Peek (2026-12-15).
+            //   `e.Parameters` surfaces "Category" twice (ELEM_CATEGORY_PARAM_MT and
+            //   ELEM_CATEGORY_PARAM) with the same storage and value. BuiltInParams was the one
+            //   schema view that never applied the shared rule, so an agent that read
+            //   BuiltInParams saw "Category" listed twice and could not tell which was real.
+            //   Dedupe on the whole row (name + storage + value), never on the name alone.
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var rows = new List<(string Name, string BIP, string Value)>();
+            foreach (Parameter p in e.Parameters)
+            {
+                if (!(p.Definition is InternalDefinition)) continue;
+                var name = p.Definition.Name;
+                var bip = ((InternalDefinition)p.Definition).BuiltInParameter.ToString();
+                var value = _valueOf(p, e);
+                if (_isDuplicateParameterRow(seen, p, value)) continue;
+                rows.Add((name, bip, value));
+            }
+
+            return new SchemaRows(rows
+                .OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(r => r.BIP, StringComparer.Ordinal)
+                .Select(r => (object)new { r.Name, r.BIP, r.Value }));
         }
 
         /// <summary>

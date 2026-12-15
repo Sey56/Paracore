@@ -92,20 +92,66 @@ namespace CoreScript.Engine.Globals
 
             // Raw elements → compact view with columns adapted to element kind.
             // Already-processed data (GroupByParam, Select, etc.) → render as-is.
-            if (data is IEnumerable<Element> elements)
+            // ⚠⚠ THE ELEMENT BRANCH MUST NOT BE SKIPPED (2026-12-15, live failure). This used
+            //   to test `data is IEnumerable<Element>`, which a PipelineEnumerable<Room> is NOT:
+            //   a user-defined implicit conversion (T → Element) does not apply to interface
+            //   targets, so the test was false, and `GetElements("Rooms").Table()` fell through
+            //   to the generic path — where Output.MaterializeForSerialization saw a homogeneous
+            //   element collection and dumped every parameter. The adapted columns
+            //   (Id | Name | Area (m²) | Category) were built by AdaptElementsForTable and never
+            //   reached. Any sequence whose items are an Element subtype is an element collection,
+            //   whatever its static type is. The branch is chosen from the type argument, not by
+            //   enumerating (no side effects, no per-item cost): a Row or a string projection
+            //   stays on the generic path. A PipelineEnumerable<Room> is checked by its element
+            //   type (Room), because its only generic argument is the element type itself.
+            IEnumerable<Element>? elementSequence = null;
+            var dataType = data?.GetType();
+            if (dataType != null && data is not Element && data is not string
+                && dataType.IsGenericType && dataType.GetGenericTypeDefinition() != typeof(SchemaRows))
+            {
+                var args = dataType.GetGenericArguments();
+                if (args.Length == 1 && typeof(Element).IsAssignableFrom(args[0]))
+                    elementSequence = data.Cast<Element>();
+            }
+            if (elementSequence != null)
             {
                 // Shared with the static ScriptApi.Table(IEnumerable<Element>) overload —
                 // null means the collection was empty, so render nothing.
-                var compact = Output.AdaptElementsForTable(elements);
+                var compact = Output.AdaptElementsForTable(elementSequence);
                 if (compact == null) return data;
 
                 ExecutionGlobals.Current.Value?.Table(compact);
+            }
+            else if (IsSingleRow(data))
+            {
+                // ⚠ A SINGLE ROW IS STILL A ROW (2026-12-15). `e.Table()` / `.First().Table()`
+                //   used to fail to compile (CS1929): the only overloads take a sequence. An
+                //   anonymous projection is NOT a sequence — it has no GetEnumerator — and used
+                //   to fall through to MaterializeForSerialization, which returned the object
+                //   itself and serialized it as one JSON object, not a one-row table. Wrapping
+                //   it in a one-element list gives a real table with the same header rules.
+                ExecutionGlobals.Current.Value?.Table(new[] { data });
             }
             else
             {
                 ExecutionGlobals.Current.Value?.Table(data);
             }
             return data;
+        }
+
+        /// <summary>
+        /// True for a value that is a single TABLE ROW rather than a sequence: an anonymous-type
+        /// projection (from <c>.Select(… =&gt; new { … })</c>), or a scalar (a bare number / text,
+        /// which the table renders in a "Value" column). Strings and dictionaries are sequences
+        /// or keyed rows in their own right and are excluded.
+        /// </summary>
+        private static bool IsSingleRow<T>(T data)
+        {
+            if (data == null) return false;
+            if (data is string || data is System.Collections.IDictionary || data is System.Collections.IEnumerable) return false;
+            var t = data.GetType();
+            return t.IsPrimitive || t.IsEnum || t == typeof(decimal)
+                || (t.Name.StartsWith("<>") && t.IsDefined(typeof(System.Runtime.CompilerServices.CompilerGeneratedAttribute), false));
         }
 
         public static IEnumerable<T> BarGraph<T>(this IEnumerable<T> data)

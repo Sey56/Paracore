@@ -31,6 +31,8 @@ namespace CoreScript.Engine.Globals
                 new DocumentConverter(),
                 new XYZConverter(),
                 new ParameterConverter(),
+                new UnitValueConverter(),
+                new UnitTextConverter(),
                 new JsonStringEnumConverter()
             }
         };
@@ -43,6 +45,55 @@ namespace CoreScript.Engine.Globals
         /// [500, 50, -3, -3] = 500 walls, 50 filtered, two successful SetParams.
         /// </summary>
         public List<int> PipelineDiagnostics { get; } = new List<int>();
+
+        /// <summary>
+        /// The script's events in the order they happened: <c>("text", message)</c> for each
+        /// Println/Print, <c>("structured", index)</c> for each table/chart shown (index into
+        /// <see cref="PipelineDiagnostics"/>'s structured items — see <see cref="StructuredOrder"/>).
+        /// <para>
+        /// ⚠⚠ WHY (2026-12-15). The REPL used to return Println text and structured tables as
+        /// two separate fields with no relative order, and the MCP summariser always printed
+        /// text first. A script that printed "before", then a table, then "after" came back as
+        /// "before, after, table" — the reading order was wrong whenever a table sat between two
+        /// prints. This log is the one ordered record of the run; the REPL response carries it
+        /// as <c>output_sequence</c> and the summariser renders in this order.
+        /// </para>
+        /// </summary>
+        public List<object> OutputSequence { get; } = new List<object>();
+
+        /// <summary>Records one output event, in the order it happened.</summary>
+        internal static void RecordOutput(string kind, object payload)
+        {
+            try { Current.Value?.OutputSequence.Add(new object[] { kind, payload }); }
+            catch { /* the sequence is best-effort ordering; it must never break a run */ }
+        }
+
+        /// <summary>Text events recorded so far, in order — used to echo a discarded value.</summary>
+        internal static List<string> TextEvents()
+        {
+            var list = new List<string>();
+            var seq = Current.Value?.OutputSequence;
+            if (seq == null) return list;
+            foreach (var ev in seq)
+            {
+                if (ev is object[] pair && pair.Length == 2 && (pair[0] as string) == "text")
+                    list.Add(pair[1]?.ToString() ?? "");
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// Serializes the ordered output events to a JSON string for the wire
+        /// (<c>output_sequence</c>), or "" when the script produced no events.
+        /// Format: a JSON array of <c>["text", "message"]</c> and <c>["structured", n]</c>
+        /// where n is the 0-based index of the structured item among the structured outputs.
+        /// </summary>
+        public string OutputSequenceJson()
+        {
+            if (OutputSequence.Count == 0) return "";
+            try { return System.Text.Json.JsonSerializer.Serialize(OutputSequence, SerializerOptions); }
+            catch { return ""; }
+        }
 
         /// <summary>
         /// Appends a diagnostic value to the pipeline diagnostics list.
@@ -323,22 +374,28 @@ namespace CoreScript.Engine.Globals
 
         public void Println(string message)
         {
+            RecordOutput("text", message ?? "");
             _context.Println(message);
         }
 
         public void Println(object message)
         {
-            _context.Println(message?.ToString() ?? "");
+            var text = message?.ToString() ?? "";
+            RecordOutput("text", text);
+            _context.Println(text);
         }
 
         public void Print(string message)
         {
+            RecordOutput("text", message ?? "");
             _context.Print(message);
         }
 
         public void Print(object message)
         {
-            _context.Print(message?.ToString() ?? "");
+            var text = message?.ToString() ?? "";
+            RecordOutput("text", text);
+            _context.Print(text);
         }
 
         public void LogError(string message)

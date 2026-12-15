@@ -165,14 +165,22 @@ ask `HasParam(...)` yourself.
 ### GetNum — parameter value as double
 
 ```csharp
-wall.GetNum("Area")                   // internal units (sq ft)
-wall.GetNum("Unconnected Height")     // internal units (ft)
+wall.GetNum("Area")                   // 14.52 — PROJECT unit (m² here), EXACT
+wall.GetNum("Unconnected Height")     // 2.8 — PROJECT unit (m here)
+wall.GetNum("Area", "ft2")            // 156.25 — explicit unit override
 
 // ⚠ MEASURED on TestModel.rvt: a wall whose exact length is 5.065 m
 wall.GetNum("Length", "m")            // 5.065…   ← EXACT, not rounded
 wall.GetNum("Length", "m", 2)         // 5.07     ← rounded, because you asked
 wall.GetNum("Width", "mm")            // 915.000… exact
 ```
+
+⚠⚠ **MISSING UNIT = THE PROJECT'S DISPLAY UNIT (2026-12-15).** `GetNum("Area")` used to
+return 47.26 (internal ft²) while `GetStr("Area")` returned 4.391 (m²) for the same metric room —
+an unlabelled number in a unit the caller never chose. Now an omitted unit means the project's own
+display unit (the one `GetStr`/`GetVal` use), so all three accessors agree. It is EXACT unless you
+pass `decimals`; an explicit unit is still an override. This is a display rule only — filters,
+sums and aggregates keep working in internal feet.
 
 ⚠⚠ **ONE RULE FOR EVERY ACCESSOR (2026-11-12): `decimals = -1` means "do not round".**
 `GetNum`, `GetStr`, `GetVal`, `GetTypeStr`, `GetTypeVal`, `OutputUnit`, `FormatUnit`,
@@ -190,6 +198,31 @@ side; that asymmetry is gone.
 - For a string to SHOW: `.GetVal(name, unit, 2)` or `.FormatUnit(unit, 2)` — state the precision.
 - The rounding mode is **half away from zero** (5.065 → 5.07), not .NET's default banker's
   rounding, which would give 5.06 on a value that lands a hair below the midpoint.
+
+⚠⚠ **UNIT-CARRYING VALUES (2026-12-15).** `GetNum`, `GetVal`, `GetStr`, `GetTypeNum`,
+`GetTypeStr`, `GetTypeVal`, `SumParam` and `GroupByParam(...).Total` return `UnitValue` /
+`UnitText` — structs that convert implicitly to `double` / `string`, so every existing
+comparison, sum and `Println` keeps working unchanged. They exist so a `.Table()` can put the
+unit in the column **header**:
+
+```csharp
+GetElements("Rooms")
+  .WhereParam("Area", "<", 6, "m2")
+  .Select(rm => new { rm.Id, rm.Name, Level = rm.GetStr("Level"), Area = rm.GetNum("Area", "m2", 3) })
+  .Table()
+// Id | Name | Level | Area (m²)          ← unit in the header, cells stay bare numbers
+// 469267 | WC 7 | 02 - Ground Floor Plan | 3.406
+```
+
+- The header unit is the unit the accessor was asked for (`"m2"` → `m²`), or the project's
+  display unit when no unit was passed (`GetNum("Area")` → `Area (m²)` in a metric project).
+- A column the engine cannot attribute keeps its bare name (`Id`, `Name`, `Level`).
+- Default `GetElements("Rooms").Table()` labels its `Area` column with the project unit too:
+  `Id | Name | Area (m²) | Category`.
+- Cells stay bare numbers so the column remains numeric: summable, comparable, and editable in
+  the table UI — a value you type back into `Area (m²)` is in m². In the serialized table a
+  `UnitValue` cell is the number itself and a `UnitText` cell is the text itself — never
+  `{"Value": …, "Unit": …}` (2026-12-15: the raw struct used to leak into cells).
 
 Falls back to C# properties via Reflection if the parameter isn't found.
 
@@ -420,13 +453,23 @@ wall.ReflectionMethods().Table()      // all C# methods on Wall (public, not Obj
 ### Parameter discovery
 
 ```csharp
-wall.BuiltInParams().Table()          // built-in parameters with current values
+wall.BuiltInParams().Table()          // built-in parameters with current values (each row once)
 wall.InstanceParams().Table()         // instance parameters: Name, Storage, Value
 wall.TypeParams().Table()             // type parameters on the element's family type
 wall.CombinedParams().Table()         // this element's own scope + native: type element → Type rows, instance → Instance rows
 wall.ParamsDict()                     // Dictionary<string,string> of all params
 wall.NativeProperties()               // Category, Level, Workset, etc.
+wall.GetType().Name                   // "Wall" — the runtime type name IS allowed (2026-12-15)
 ```
+
+⚠ `BuiltInParams` lists a parameter once. Revit exposes `Category` through two built-in
+definitions (`ELEM_CATEGORY_PARAM_MT` and `ELEM_CATEGORY_PARAM`) carrying the same value; the
+list used to show `Category` twice. The same duplicate rule as `InstanceParams`/`Peek`/`CombinedParams`
+(name + storage type + value) now applies here.
+
+⚠ `x.GetType().Name` is allowed again. The sandbox used to refuse it because `.Name` is
+inherited from `System.Reflection.MemberInfo`, even though it is only a string. The rest of the
+reflection API (`Type.GetType`, `Activator`, `GetMethod`, `GetProperty`, `GetTypes`, …) stays refused.
 
 ### Element snoop — Peek
 
@@ -588,7 +631,11 @@ GetElements("Walls").WhereParam("Comments", "!=", "")    // has a comment
 ```csharp
 GetElements("Structural Columns").WhereParam("Volume", ">", 1.0, "m3")
 GetElements("Walls").WhereParam("Unconnected Height", ">=", 2.5, "m")
+GetElements("Rooms").WhereParam("Area", "<", 6, "m2")     // 12 small rooms on TestModel
 ```
+
+⚠ An unplaced room has `Area` = 0 and passes `"<", 6` — filter `"Area", ">", 0` too when you
+want only placed rooms. (WC 7, Id 469267, is a real 3.406 m² room and is correctly included.)
 
 ### WhereParam — string operators (contains, starts, ends)
 
@@ -715,14 +762,18 @@ GetElements("Structural Framing").GroupByParam("Type").Table()
 
 ```csharp
 GetElements("Structural Columns").GroupByParam("Type", "Volume", "m3").Table()
-// Group | Count | Total (m3)
+// Group | Count | Total (m³)          ← the Total column carries its unit in the header
 // Basement Column | 21 | 3.250
 ```
+
+⚠ The `Total` column is a `UnitValue` in the requested unit (or the project unit when `unit`
+is omitted), so the header reads `Total (m³)` — not the bare `Total (m3)` it used to.
 
 ### SumParam
 
 ```csharp
-GetElements("Structural Framing").SumParam("Volume", "m3")  // exact total in m3
+GetElements("Structural Framing").SumParam("Volume", "m3")  // exact total in m3 (UnitValue)
+GetElements("Rooms").SumParam("Area")                       // project unit (m²) — omitted unit = project unit
 ```
 
 ⚠ Returns the **exact** sum. It used to default to `decimals = 3`, which rounded the value
@@ -890,6 +941,26 @@ PieGraph(data)            // pie chart
 LineGraph(data)           // line chart
 Show("table", data)       // generic render
 ```
+
+⚠ **Output order is the order you wrote it (2026-12-15).** The engine records every `Println`/`Print`
+and every table/chart in one ordered list (`output_sequence` on the response), and the MCP
+summariser replays that list — `Println("before"); x.Table(); Println("after")` comes back as
+before → table → after. It used to hoist all text in front of all tables.
+
+⚠ **A trailing statement ending in `;` has no return value in C#** — `GetElements("Walls").Count();`
+used to print nothing at all. Now a pure trailing expression that ends with `;` is evaluated and
+echoed with a note:
+
+```
+12
+↳ (the last statement ended with ';', so C# discards an expression's value — drop the ';' to have it returned, or Println(...) it)
+```
+
+Drop the `;` (`GetElements("Walls").Count()`) and the value is returned silently as before. The
+echo only runs for side-effect-free expressions (a trailing `wall.SetParam(...);` is NOT re-run).
+It fires only when the expression is the WHOLE submission — `var w = GetElements("Walls"); w.Count();`
+is not echoed (re-running `var w = …` would redeclare it), and neither is a trailing statement
+after other code.
 
 ### Element Retrieval
 
@@ -1130,7 +1201,7 @@ Called on an element or a collection: `GetElements("Walls").WhereParam(...)`. Th
 
 | Method | Signature |
 | --- | --- |
-| `SumParam` | `double SumParam<T>(this IEnumerable<T> elements, string name, string unit = null, int decimals = -1)` |
+| `SumParam` | `UnitValue SumParam<T>(this IEnumerable<T> elements, string name, string unit = null, int decimals = -1)` |
 | `OrderByParam` | `IEnumerable<T> OrderByParam<T>(this IEnumerable<T> elements, string name)` |
 | `OrderByParamDesc` | `IEnumerable<T> OrderByParamDesc<T>(this IEnumerable<T> elements, string name)` |
 | `GroupByParam` | `IEnumerable<object> GroupByParam<T>(this IEnumerable<T> elements, string groupBy)` |
@@ -1233,21 +1304,21 @@ Called on an element or a collection: `GetElements("Walls").WhereParam(...)`. Th
 | Method | Signature |
 | --- | --- |
 | `HasParam` | `bool HasParam(this Element e, string name)` |
-| `GetStr` | `string GetStr(this Element e, string name, int decimals = -1)` |
-| `GetStr` | `string GetStr(this Element e, string name, string unit, int decimals = -1)` |
-| `GetNum` | `double GetNum(this Element e, string name)` |
+| `GetStr` | `UnitText GetStr(this Element e, string name, int decimals = -1)` |
+| `GetStr` | `UnitText GetStr(this Element e, string name, string unit, int decimals = -1)` |
+| `GetNum` | `UnitValue GetNum(this Element e, string name, int decimals = -1)` |
 | `GetInt` | `int GetInt(this Element e, string name)` |
-| `GetVal` | `string GetVal(this Element e, string name, int decimals = -1)` |
-| `GetVal` | `string GetVal(this Element e, string name, string unit, int decimals = -1)` |
-| `GetNum` | `double GetNum(this Element e, string name, string unit, int decimals = -1)` |
+| `GetVal` | `UnitText GetVal(this Element e, string name, int decimals = -1)` |
+| `GetVal` | `UnitText GetVal(this Element e, string name, string unit, int decimals = -1)` |
+| `GetNum` | `UnitValue GetNum(this Element e, string name, string unit, int decimals = -1)` |
 | `GetElementType` | `Element GetElementType(this Element e)` |
 | `GetTypeStr` | `string GetTypeStr(this Element e, string name, int decimals = -1)` |
-| `GetTypeStr` | `string GetTypeStr(this Element e, string name, string unit, int decimals = -1)` |
+| `GetTypeStr` | `UnitText GetTypeStr(this Element e, string name, string unit, int decimals = -1)` |
 | `GetTypeNum` | `double GetTypeNum(this Element e, string name)` |
-| `GetTypeNum` | `double GetTypeNum(this Element e, string name, string unit, int decimals = -1)` |
+| `GetTypeNum` | `UnitValue GetTypeNum(this Element e, string name, string unit, int decimals = -1)` |
 | `GetTypeInt` | `int GetTypeInt(this Element e, string name)` |
-| `GetTypeVal` | `string GetTypeVal(this Element e, string name, int decimals = -1)` |
-| `GetTypeVal` | `string GetTypeVal(this Element e, string name, string unit, int decimals = -1)` |
+| `GetTypeVal` | `UnitText GetTypeVal(this Element e, string name, int decimals = -1)` |
+| `GetTypeVal` | `UnitText GetTypeVal(this Element e, string name, string unit, int decimals = -1)` |
 
 #### `Globals/ElementSwapExtensions.cs`
 
@@ -1328,7 +1399,7 @@ Called on an element or a collection: `GetElements("Walls").WhereParam(...)`. Th
 
 ### A.2 Global `ScriptApi` surface — no prefix
 
-**72 members · 59 distinct names · 6 source files.**
+**77 members · 62 distinct names · 7 source files.**
 
 Called bare, without a receiver: `Doc`, `GetElements<Wall>()`, `Transact(...)`. ⚠ These are NOT extension methods — the `this` test does not see them, which is why this half of the reference used to drift on its own.
 
@@ -1364,13 +1435,23 @@ Called bare, without a receiver: `Doc`, `GetElements<Wall>()`, `Transact(...)`. 
 | `Symbol` | `FamilySymbol Symbol(Family family, string? typeName = null)` |
 | `Resolve` | `string Resolve(string path)` |
 
+#### `Globals/ScriptApi.FamilyDocs.cs`
+
+| Member | Signature |
+| --- | --- |
+| `Open` | `Document Open(string path)` |
+| `Save` | `void Save(Document familyDoc)` |
+| `SaveAs` | `void SaveAs(Document familyDoc, string path)` |
+
 #### `Globals/ScriptApi.Files.cs`
 
 | Member | Signature |
 | --- | --- |
 | `Root` | `string Root` |
+| `Roots` | `IReadOnlyList<string> Roots` |
 | `DefaultRoot` | `string DefaultRoot` |
 | `Resolve` | `string Resolve(string path)` |
+| `ResolveIn` | `string ResolveIn(string path, IReadOnlyList<string> roots, bool confine = true)` |
 | `ResolveIn` | `string ResolveIn(string path, string root, bool confine = true)` |
 | `Exists` | `bool Exists(string path)` |
 | `Size` | `long Size(string path)` |

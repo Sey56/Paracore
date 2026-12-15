@@ -207,7 +207,7 @@ namespace CoreScript.Engine.Globals
         {
             var src = elements as List<T> ?? elements.ToList();
             ElementExtensions._requireDeclaredParameter(src, name, "WhereParam");
-            var list = src.Where(e => e.GetStr(name).Equals(value, StringComparison.OrdinalIgnoreCase)).ToList();
+            var list = src.Where(e => ((string)e.GetStr(name)).Equals(value, StringComparison.OrdinalIgnoreCase)).ToList();
             // A wrong VALUE on a reference parameter must not look like an empty result — see
             // _requireKnownReferenceValue. Free-text names are left alone by the helper.
             if (list.Count == 0)
@@ -225,7 +225,7 @@ namespace CoreScript.Engine.Globals
             var src = elements as List<T> ?? elements.ToList();
             ElementExtensions._requireDeclaredParameter(src, name, "WhereParam");
             var internalValue = string.IsNullOrEmpty(unit) ? value : value.InputUnit(unit);
-            var list = src.Where(e => Math.Abs(e.GetNum(name) - internalValue) < 0.001).ToList();
+            var list = src.Where(e => Math.Abs(e.GetNumInternal(name) - internalValue) < 0.001).ToList();
             ExecutionGlobals.TrackPipeline(list.Count);
             return list;
         }
@@ -242,12 +242,12 @@ namespace CoreScript.Engine.Globals
             const double eps = 1e-9;
             var list = (op.ToLower() switch
             {
-                ">" => src.Where(e => e.GetNum(name) > internalValue + eps),
-                "<" => src.Where(e => e.GetNum(name) < internalValue - eps),
-                ">=" => src.Where(e => e.GetNum(name) >= internalValue - eps),
-                "<=" => src.Where(e => e.GetNum(name) <= internalValue + eps),
-                "!=" or "not" or "notequal" => src.Where(e => Math.Abs(e.GetNum(name) - internalValue) >= 0.001),
-                _ => src.Where(e => Math.Abs(e.GetNum(name) - internalValue) < 0.001),
+                ">" => src.Where(e => e.GetNumInternal(name) > internalValue + eps),
+                "<" => src.Where(e => e.GetNumInternal(name) < internalValue - eps),
+                ">=" => src.Where(e => e.GetNumInternal(name) >= internalValue - eps),
+                "<=" => src.Where(e => e.GetNumInternal(name) <= internalValue + eps),
+                "!=" or "not" or "notequal" => src.Where(e => Math.Abs(e.GetNumInternal(name) - internalValue) >= 0.001),
+                _ => src.Where(e => Math.Abs(e.GetNumInternal(name) - internalValue) < 0.001),
             }).ToList();
             ExecutionGlobals.TrackPipeline(list.Count);
             return list;
@@ -264,14 +264,14 @@ namespace CoreScript.Engine.Globals
             ElementExtensions._requireDeclaredParameter(src, name, "WhereParam");
             var list = (op.ToLower() switch
             {
-                "contains" => src.Where(e => e.GetStr(name).Contains(value, StringComparison.OrdinalIgnoreCase)),
-                "starts" or "startswith" => src.Where(e => e.GetStr(name).StartsWith(value, StringComparison.OrdinalIgnoreCase)),
-                "ends" or "endswith" => src.Where(e => e.GetStr(name).EndsWith(value, StringComparison.OrdinalIgnoreCase)),
-                "!=" or "not" or "notequal" => src.Where(e => !e.GetStr(name).Equals(value, StringComparison.OrdinalIgnoreCase)),
-                "notcontains" => src.Where(e => !e.GetStr(name).Contains(value, StringComparison.OrdinalIgnoreCase)),
-                "notstarts" => src.Where(e => !e.GetStr(name).StartsWith(value, StringComparison.OrdinalIgnoreCase)),
-                "notends" => src.Where(e => !e.GetStr(name).EndsWith(value, StringComparison.OrdinalIgnoreCase)),
-                _ => src.Where(e => e.GetStr(name).Equals(value, StringComparison.OrdinalIgnoreCase)),
+                "contains" => src.Where(e => ((string)e.GetStr(name)).Contains(value, StringComparison.OrdinalIgnoreCase)),
+                "starts" or "startswith" => src.Where(e => ((string)e.GetStr(name)).StartsWith(value, StringComparison.OrdinalIgnoreCase)),
+                "ends" or "endswith" => src.Where(e => ((string)e.GetStr(name)).EndsWith(value, StringComparison.OrdinalIgnoreCase)),
+                "!=" or "not" or "notequal" => src.Where(e => !((string)e.GetStr(name)).Equals(value, StringComparison.OrdinalIgnoreCase)),
+                "notcontains" => src.Where(e => !((string)e.GetStr(name)).Contains(value, StringComparison.OrdinalIgnoreCase)),
+                "notstarts" => src.Where(e => !((string)e.GetStr(name)).StartsWith(value, StringComparison.OrdinalIgnoreCase)),
+                "notends" => src.Where(e => !((string)e.GetStr(name)).EndsWith(value, StringComparison.OrdinalIgnoreCase)),
+                _ => src.Where(e => ((string)e.GetStr(name)).Equals(value, StringComparison.OrdinalIgnoreCase)),
             }).ToList();
             ExecutionGlobals.TrackPipeline(list.Count);
             return list;
@@ -322,7 +322,7 @@ namespace CoreScript.Engine.Globals
             where T : Element
         {
             var list = elements.Where(e =>
-                names.Any(n => e.GetStr(n).Equals(value, StringComparison.OrdinalIgnoreCase))
+                names.Any(n => ((string)e.GetStr(n)).Equals(value, StringComparison.OrdinalIgnoreCase))
             ).ToList();
             ExecutionGlobals.TrackPipeline(list.Count);
             return list;
@@ -339,7 +339,7 @@ namespace CoreScript.Engine.Globals
             var list = elements.Where(e =>
                 names.Any(n =>
                 {
-                    var val = e.GetStr(n);
+                    string val = e.GetStr(n);
                     return op.ToLower() switch
                     {
                         "contains" => val.Contains(value, StringComparison.OrdinalIgnoreCase),
@@ -373,7 +373,7 @@ namespace CoreScript.Engine.Globals
                 if (typeId == ElementId.InvalidElementId) return false;
                 var type = doc.GetElement(typeId);
                 if (type == null) return false;
-                var val = type.GetStr(paramName);
+                string val = type.GetStr(paramName);
                 return op.ToLower() switch
                 {
                     "contains" => val.Contains(value, StringComparison.OrdinalIgnoreCase),

@@ -75,26 +75,17 @@ const renderColorfulLegendText = (value: string) => {
 
 const VALID_UNITS = ['mm', 'cm', 'm', 'ft', 'in', 'm2', 'sqm', 'ft2', 'sqft', 'm3', 'cum', 'ft3', 'cuft'];
 
+// A header like "Area (m²)" carries the unit in its human/superscript form. The engine's
+// GetUnitTypeId accepts m²/ft²/m³/ft³ directly, but the VALID_UNITS list is ASCII — normalise
+// the superscripts to digits so the unit is recognised and sent on write-back.
+const normalizeUnit = (unit: string) => unit.trim().toLowerCase().replace(/²/g, '2').replace(/³/g, '3');
+const isKnownUnit = (unit: string) => VALID_UNITS.includes(normalizeUnit(unit));
+
 const beautifyHeader = (header: string) => {
-  let cleaned = header.replace(/_/g, ' ');
-  // Check for bracketed units: "Length (cm)" or "Area [m2]"
-  const match = cleaned.match(/^(.*?)?\s*[[(_](.*?)[\])]?$/);
-  if (match) {
-    const possibleName = match[1].replace(/[_([]$/, '').trim();
-    const possibleUnit = match[2].trim();
-    if (VALID_UNITS.includes(possibleUnit.toLowerCase())) {
-      return possibleName;
-    }
-  }
-  // Strip trailing unit word from underscore suffix (e.g. Top_Offset_cm → "Top Offset cm" → "Top Offset")
-  const words = cleaned.split(' ');
-  if (words.length > 1) {
-    const lastWord = words[words.length - 1].toLowerCase();
-    if (VALID_UNITS.includes(lastWord)) {
-      return words.slice(0, -1).join(' ');
-    }
-  }
-  return cleaned;
+  // Show the unit a column carries. The engine now labels numeric columns with their unit
+  // ("Area (m²)", "Length (cm)"); stripping it would hide the very thing that makes the
+  // number unambiguous. Only normalise underscores to spaces for display.
+  return header.replace(/_/g, ' ');
 };
 
 const renderCellContent = (header: string, value: any) => {
@@ -390,19 +381,19 @@ export const StructuredOutputViewer: React.FC<StructuredOutputViewerProps> = Rea
       const cleanSearch = parameterName.replace(/[\s_]+/g, '').toLowerCase(); const meta = paramMetadataMap.get(parameterName.toLowerCase()) || paramMetadataMap.get(cleanSearch);
       let realName = meta?.name || parameterName.replace(/_/g, ' '); let unit = meta?.unit || "";
       if (!unit) {
-        // Strip bracketed unit: "Area (m2)" → "Area", unit="m2"
+        // Strip bracketed unit: "Area (m2)" → "Area", unit="m2" (superscript m² → m2)
         const match = realName.match(/^(.*?)?\s*[[(_](.*?)[\])]?$/);
         if (match) {
           const possibleName = match[1].replace(/[_([]$/, '').trim();
           const possibleUnit = match[2].trim();
-          if (VALID_UNITS.includes(possibleUnit.toLowerCase())) { realName = possibleName; unit = possibleUnit; }
+          if (isKnownUnit(possibleUnit)) { realName = possibleName; unit = normalizeUnit(possibleUnit); }
         }
         // Strip trailing unit word: "Top Offset cm" → "Top Offset"
         if (!unit) {
           const words = realName.split(' ');
           if (words.length > 1) {
-            const lastWord = words[words.length - 1].toLowerCase();
-            if (VALID_UNITS.includes(lastWord)) { realName = words.slice(0, -1).join(' '); unit = lastWord; }
+            const lastWord = words[words.length - 1];
+            if (isKnownUnit(lastWord)) { realName = words.slice(0, -1).join(' '); unit = normalizeUnit(lastWord); }
           }
         }
       }
@@ -474,7 +465,7 @@ export const StructuredOutputViewer: React.FC<StructuredOutputViewerProps> = Rea
 
         const updates: any[] = []; importedData.forEach(impRow => {
           const impId = parseInt(String(impRow[idKey] || '').replace(/,/g, ''), 10); const match = tableData.find(r => Number(r[idKey]) === impId);
-          if (match) { Object.keys(impRow).forEach(col => { if (['id', 'elementid', 'revitid'].includes(col.toLowerCase())) return; const cleanColName = col.replace(/[\s_]+/g, '').toLowerCase(); const meta = paramMetadataMap.get(col.toLowerCase()) || paramMetadataMap.get(cleanColName); let realName = meta?.name || col.replace(/_/g, ' '); let unit = meta?.unit || ""; if (!unit) { const m = realName.match(/^(.*?)?\s*[[(_](.*?)[\])]?$/); if (m) { const pn = m[1].replace(/[_([]$/, '').trim(); const pu = m[2].trim(); if (VALID_UNITS.includes(pu.toLowerCase())) { realName = pn; unit = pu; } } } if (String(impRow[col]) !== String(match[col])) updates.push({ element_id: impId, parameter_name: realName, new_value_string: String(impRow[col]), unit }); }); }
+          if (match) { Object.keys(impRow).forEach(col => { if (['id', 'elementid', 'revitid'].includes(col.toLowerCase())) return; const cleanColName = col.replace(/[\s_]+/g, '').toLowerCase(); const meta = paramMetadataMap.get(col.toLowerCase()) || paramMetadataMap.get(cleanColName); let realName = meta?.name || col.replace(/_/g, ' '); let unit = meta?.unit || ""; if (!unit) { const m = realName.match(/^(.*?)?\s*[[(_](.*?)[\])]?$/); if (m) { const pn = m[1].replace(/[_([]$/, '').trim(); const pu = m[2].trim(); if (isKnownUnit(pu)) { realName = pn; unit = normalizeUnit(pu); } } } if (String(impRow[col]) !== String(match[col])) updates.push({ element_id: impId, parameter_name: realName, new_value_string: String(impRow[col]), unit }); }); }
         });
         if (updates.length > 0) { setIsUpdating(true); const res = await api.post("/api/batch-update-element-parameters", { updates }); setIsUpdating(false); if (res.data.is_success) { showNotification(`Updated ${res.data.count} parameters.`, "success"); window.dispatchEvent(new CustomEvent('paracore-table-updated', { detail: { updates, idKey } })); } } else showNotification("No changes detected in CSV.", "info");
       } catch { setIsUpdating(false); showNotification("CSV processing failed.", "error"); }

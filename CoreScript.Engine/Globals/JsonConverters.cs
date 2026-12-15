@@ -151,4 +151,48 @@ namespace CoreScript.Engine.Globals
             writer.WriteEndObject();
         }
     }
+
+    /// <summary>
+    /// Serializes a <see cref="UnitValue"/> as its bare number, never as {"Value":…,"Unit":…}.
+    /// <para>
+    /// ⚠⚠ WHY (2026-12-15, live failure). System.Text.Json serializes a struct's PUBLIC
+    /// PROPERTIES, so a UnitValue cell in a projection table came out as
+    /// <c>{'Value': 4.391, 'Unit': 'm2'}</c> — every numeric column unreadable. The unit is
+    /// already in the column HEADER (<c>Area (m²)</c>), so the cell is the number alone.
+    /// </para>
+    /// </summary>
+    public class UnitValueConverter : JsonConverter<UnitValue>
+    {
+        public override UnitValue Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            return reader.TokenType == JsonTokenType.Number ? new UnitValue(reader.GetDouble(), null) : default;
+        }
+
+        public override void Write(Utf8JsonWriter writer, UnitValue value, JsonSerializerOptions options)
+        {
+            if (double.IsNaN(value.Value) || double.IsInfinity(value.Value))
+            {
+                writer.WriteNullValue();
+                return;
+            }
+            writer.WriteNumberValue(value.Value);
+        }
+    }
+
+    /// <summary>
+    /// Serializes a <see cref="UnitText"/> as its bare string, never as {"Text":…,"Unit":…} —
+    /// the twin of <see cref="UnitValueConverter"/> (e.g. <c>Level = rm.GetStr("Level")</c>).
+    /// </summary>
+    public class UnitTextConverter : JsonConverter<UnitText>
+    {
+        public override UnitText Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            return reader.TokenType == JsonTokenType.String ? new UnitText(reader.GetString() ?? "", null) : default;
+        }
+
+        public override void Write(Utf8JsonWriter writer, UnitText value, JsonSerializerOptions options)
+        {
+            writer.WriteStringValue(value.Text ?? "");
+        }
+    }
 }
