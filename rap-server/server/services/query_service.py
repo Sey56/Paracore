@@ -148,7 +148,7 @@ def generate_query_code(category_name: str, root_group: Dict[str, Any], selected
                 rule_pointer += 1
                 
                 storage = child["storage_type"]; op = child["operator"]
-                if child.get("is_builtin") and child.get("builtin_id"):
+                if child.get("is_builtin") and (child.get("builtin_id") or child.get("builtin_name")):
                     b_name = child.get('builtin_name')
                     param_id = f"new ElementId(BuiltInParameter.{b_name})" if b_name and not b_name.isdigit() and "-" not in b_name else f"new ElementId((BuiltInParameter)({child['builtin_id']}))"
                 else:
@@ -244,9 +244,9 @@ def generate_query_code(category_name: str, root_group: Dict[str, Any], selected
         storage = col["storage_type"]; unit = col.get("unit")
         if p_name == "Family Name": val_expr = "el.get_Parameter(BuiltInParameter.ELEM_FAMILY_PARAM)?.AsValueString() ?? el.Name"
         elif p_name == "Type Name": val_expr = "el.get_Parameter(BuiltInParameter.SYMBOL_NAME_PARAM)?.AsValueString() ?? el.Name"
-        elif col.get("is_builtin") and col.get("builtin_id"):
+        elif col.get("is_builtin") and (col.get("builtin_id") or col.get("builtin_name")):
             b_name = col.get('builtin_name')
-            p_enum = f"BuiltInParameter.{b_name}" if b_name and not b_name.isdigit() else f"(BuiltInParameter)({col['builtin_id']})"
+            p_enum = f"BuiltInParameter.{b_name}" if b_name and not b_name.isdigit() and "-" not in b_name else f"(BuiltInParameter)({col['builtin_id']})"
             getter = f"Doc.GetElement(el.GetTypeId())?.get_Parameter({p_enum})" if col.get("is_type") else f"el.get_Parameter({p_enum})"
             if storage == "Double":
                 if unit and unit in UNIT_MAP: val_expr = f"Math.Round(UnitUtils.ConvertFromInternalUnits({getter}?.AsDouble() ?? 0, {UNIT_MAP[unit]}), 4)"

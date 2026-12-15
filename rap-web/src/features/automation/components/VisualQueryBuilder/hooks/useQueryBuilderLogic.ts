@@ -40,9 +40,10 @@ export const useQueryBuilderLogic = (
   const [isGenerating, setIsGenerating] = useState(false);
   const [lastGeneratedTimestamp, setLastGeneratedTimestamp] = useState<number | null>(null);
 
-  const builderBlockedReason = !ParacoreConnected
-    ? 'Open Revit and connect to the Paracore server to enable the Builder.'
-    : paramsLoadError;
+  // The Builder is design-time: it composes a query and generates code locally,
+  // so it must not require a live Revit connection. Only a real load failure
+  // (no parameters at all, e.g. server unreachable) disables it.
+  const builderBlockedReason = paramsLoadError;
 
   useEffect(() => {
     if (onConfigChange) {
@@ -83,13 +84,13 @@ export const useQueryBuilderLogic = (
         const parameters = response.data.parameters || [];
         setAvailableParams(parameters);
         if (parameters.length === 0) {
-          setParamsLoadError(`No parameters are available for ${category} in the active Revit document.`);
+          setParamsLoadError(`No parameters are available for ${category}.`);
         }
       } catch (err) {
         console.error("Failed to fetch category parameters:", err);
         if (cancelled) return;
         setAvailableParams([]);
-        setParamsLoadError('Open Revit and connect to the Paracore server to enable the Builder.');
+        setParamsLoadError('Could not load parameters from the Paracore server.');
       } finally {
         if (!cancelled) setIsLoadingParams(false);
       }

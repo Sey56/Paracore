@@ -4,7 +4,7 @@ from pydantic import BaseModel
 from typing import List, Dict, Any, Optional, Union, Literal
 import traceback
 from grpc_client import get_model_categories
-from services import query_service, script_service
+from services import query_service, script_service, query_offline_catalog
 from services.query_to_watchdog import generate_watchdog_script
 
 logger = logging.getLogger(__name__)
@@ -54,15 +54,35 @@ class SaveAsWatchdogRequest(BaseModel):
 async def get_all_categories():
     """
     Returns every model category from the current Revit project.
+
+    The Builder is a design-time tool, so when Revit is offline this falls back
+    to the last-seen category list or the static common catalog instead of an
+    empty list.
     """
-    return get_model_categories()
+    result = get_model_categories()
+    categories = result.get("categories") or []
+    if categories:
+        query_offline_catalog.remember_categories(categories)
+        return {"categories": categories, "error_message": result.get("error_message", "")}
+    fallback = query_offline_catalog.offline_categories()
+    return {"categories": fallback, "error_message": "", "offline": True}
 
 @router.get("/parameters/{category_name}")
 async def get_params(category_name: str):
     """
     Returns available parameters for a specific Revit category.
+
+    Falls back to the last-seen list or the static catalog when Revit is
+    offline, so the Builder can still generate code without a live document.
     """
     response = script_service.get_category_parameters_logic(category_name)
+    parameters = response.get("parameters") or []
+    if parameters:
+        query_offline_catalog.remember_parameters(category_name, parameters)
+        return response
+    fallback = query_offline_catalog.offline_parameters(category_name)
+    if fallback:
+        return {"parameters": fallback, "error_message": "", "offline": True}
     if response.get("error_message"):
         raise HTTPException(status_code=500, detail=response["error_message"])
     return response
