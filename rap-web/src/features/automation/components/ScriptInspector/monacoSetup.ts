@@ -58,4 +58,49 @@ export async function suppressFoldingTooltips(): Promise<void> {
   }
 }
 
+/**
+ * ⚠ Monaco's "Tab Key Moves Focus" mode (`editor.action.toggleTabFocusMode`, bound to Ctrl+M) is a
+ *   GLOBAL singleton. With it on, the core `tab` / `outdent` commands stop matching (`tabDoesNotMoveFocus`
+ *   goes false) and Tab falls through to the browser — which moves focus OUT of the editor. The cursor
+ *   "disappears", nothing is indented, and nothing on screen says why. One accidental Ctrl+M cripples
+ *   code writing in the playground, so:
+ *     1. `disableTabFocusMode()` pins the singleton off. It returns a guard that re-pins it if anything
+ *        turns it on while the guard is alive — even the F1 command palette, which can still invoke
+ *        the toggle action directly.
+ *     2. `guardReplTabFocus()` also swallows Ctrl/Cmd+M on the REPL editor's container (capture phase,
+ *        before Monaco's keybinding service sees it), so the toggle never fires there in the first place.
+ *   Like `suppressFoldingTooltips`, this reaches into an internal Monaco module and is best-effort.
+ */
+export function disableTabFocusMode(): () => void {
+  let disposed = false;
+  let disposable: { dispose(): void } | undefined;
+  // @ts-ignore — internal Monaco module, not part of the public API (no typings shipped).
+  void import('monaco-editor/esm/vs/editor/browser/config/tabFocus.js').then((mod) => {
+    const tabFocus = (mod as { TabFocus?: { getTabFocusMode(): boolean; setTabFocusMode(on: boolean): void; onDidChangeTabFocus(listener: (on: boolean) => void): { dispose(): void } } }).TabFocus;
+    if (!tabFocus) return;
+    if (tabFocus.getTabFocusMode()) tabFocus.setTabFocusMode(false);
+    const sub = tabFocus.onDidChangeTabFocus((on) => {
+      if (on && !disposed) tabFocus.setTabFocusMode(false);
+    });
+    if (disposed) sub.dispose();
+    else disposable = sub;
+  }).catch(() => { /* internal path moved — Tab still works unless Ctrl+M is pressed */ });
+  return () => {
+    disposed = true;
+    disposable?.dispose();
+  };
+}
+
+/** Swallow Ctrl/Cmd+M (and Ctrl/Cmd+Shift+M) on `container` so Tab focus mode can never be toggled from the editor. */
+export function guardReplTabFocus(container: HTMLElement): () => void {
+  const onKeyDown = (e: KeyboardEvent) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'm') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  };
+  container.addEventListener('keydown', onKeyDown, true);
+  return () => container.removeEventListener('keydown', onKeyDown, true);
+}
+
 export { monaco };

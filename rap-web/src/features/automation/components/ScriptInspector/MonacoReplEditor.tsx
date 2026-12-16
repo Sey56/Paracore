@@ -8,7 +8,7 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import type * as Monaco from 'monaco-editor';
 import { useTheme } from '@/context/ThemeContext';
-import { monaco, monacoThemeFor, suppressFoldingTooltips } from './monacoSetup';
+import { disableTabFocusMode, guardReplTabFocus, monaco, monacoThemeFor, suppressFoldingTooltips } from './monacoSetup';
 import { refreshReplDiagnostics, registerReplCompletionProvider, registerReplHoverProvider } from './replIntellisense';
 import { registerReplFormatProvider } from './replFormatter';
 
@@ -105,6 +105,13 @@ export const MonacoReplEditor = forwardRef<MonacoReplEditorHandle, MonacoReplEdi
 
       editorRef.current = editor;
 
+      // Tab must always indent in the playground. Monaco's "Tab Key Moves Focus" mode (Ctrl+M) is a
+      // global toggle that silently makes Tab move focus OUT of the editor instead of indenting —
+      // the cursor just disappears. Pin it off for as long as this editor is alive, and swallow
+      // Ctrl+M over the editor so nobody can switch it on by accident.
+      const releaseTabFocus = disableTabFocusMode();
+      const releaseTabGuard = guardReplTabFocus(container);
+
       // Monaco's C# language config registers (), [] and {} as bracket pairs but NOT
       // < >. Registering <> globally would also auto-close comparison operators
       // (`wall.Length < 2000` -> `wall.Length <>`), so close it only after an
@@ -197,6 +204,8 @@ export const MonacoReplEditor = forwardRef<MonacoReplEditorHandle, MonacoReplEdi
       return () => {
         if (diagnosticsTimer !== undefined) window.clearTimeout(diagnosticsTimer);
         foldObserver.disconnect();
+        releaseTabGuard();
+        releaseTabFocus();
         changeSub.dispose();
         // editor.dispose() disposes the model it created — do NOT dispose it separately.
         editor.dispose();
