@@ -69,7 +69,9 @@ before publishing.
 - **A filter value that names no element is flagged** (`4c2033f4`, `c50621a6`). When `WhereParam`
   exact-string equality is applied to an ElementId parameter (or the Level alias) and returns zero,
   the value is checked against the document catalogue. A value that cannot exist anywhere raises
-  with the real names; a real value with no matching element still returns zero. Measured live:
+  one line naming the parameter and telling the user to check the real values in the model (it
+  does not list them — that would turn the error into another filter); a real value with no
+  matching element still returns zero. Measured live:
   `"Ground Level"` is a real Level with no walls (must stay `0`); `"Level 1"` is not a Level (must
   raise). Free text, numeric and contains/starts operators are untouched.
 - **`CombinedParams()` now respects the scope of the element you asked for** (`df3f456d`).
